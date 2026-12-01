@@ -1,0 +1,11 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:c="using:SimpleBurn.Converters">
+
+  <c:BytesConverter x:Key="BytesConverter" />
+  <c:GreaterThanOneConverter x:Key="GreaterThanOneConverter" />
+  <c:GreaterThanZeroConverter x:Key="GreaterThanZeroConverter" />
+  <c:LessThanOneConverter x:Key="LessThanOneConverter" />
+  <c:ToneEqualsConverter x:Key="ToneEqualsConverter" />
+
+</ResourceDictionary>

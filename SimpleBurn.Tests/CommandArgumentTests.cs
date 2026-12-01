@@ -1,0 +1,152 @@
+using System.Linq;
+using SimpleBurn.Services;
+
+namespace SimpleBurn.Tests;
+
+/// <summary>锁定三端格式化/挂载参数组合（核心承诺：三端产出同一结构）。</summary>
+public class CommandArgumentTests
+{
+    // ---------- macOS（mkisofs + growisofs 引擎）----------
+
+    [Fact]
+    public void MacGrowisofs_FirstSession_UsesZ_AndNoDvdCompat()
+    {
+        var args = MacGrowisofsDriver.BuildFirstSessionArguments("/dev/rdisk4", "simpleburn", "/tmp/stage").ToArray();
+
+        Assert.Equal("-Z", args[0]);
+        Assert.Equal("/dev/rdisk4", args[1]);
+        Assert.Contains("-R", args);
+        Assert.Contains("-J", args);
+        Assert.Equal("SIMPLEBURN", args[args.ToList().IndexOf("-V") + 1]);
+        Assert.Equal("-input-charset", args[args.ToList().IndexOf("-input-charset")]);
+        Assert.Equal("utf-8", args[args.ToList().IndexOf("-input-charset") + 1]);
+        // 关键不变量：绝不能带 -dvd-compat，否则光盘会被封盘。
+        Assert.DoesNotContain("-dvd-compat", args);
+        Assert.Equal("/tmp/stage", args[^1]);
+    }
+
+    [Fact]
+    public void MacGrowisofs_Append_UsesM_AndNoDvdCompat()
+    {
+        var args = MacGrowisofsDriver.BuildAppendSessionArguments("/dev/rdisk4", "SIMPLEBURN", "/tmp/stage").ToArray();
+
+        Assert.Equal("-M", args[0]);
+        Assert.Equal("/dev/rdisk4", args[1]);
+        Assert.DoesNotContain("-Z", args);
+        Assert.DoesNotContain("-dvd-compat", args);
+        Assert.Equal("/tmp/stage", args[^1]);
+    }
+
+    [Fact]
+    public void MacGrowisofs_WrapperRedirectsStdinImageToTempFile()
+    {
+        string script = MacGrowisofsDriver.BuildMkisofsWrapperScript("/opt/homebrew/bin/mkisofs");
+
+        Assert.Contains("mktemp", script);
+        Assert.Contains("cat > \"$tmp\"", script);
+        Assert.Contains("-M|-dev", script);
+        Assert.Contains("exec '/opt/homebrew/bin/mkisofs'", script);
+    }
+
+    [Fact]
+    public void MacGrowisofs_LabelSanitized_AsciiUpper()
+    {
+        Assert.Equal("SIMPLEBURN", MacGrowisofsDriver.SanitizeLabel("simpleburn"));
+        Assert.Equal("MYDISC", MacGrowisofsDriver.SanitizeLabel("my disc!"));
+    }
+
+    [Fact]
+    public void MacGrowisofs_ParsesAppendableState()
+    {
+        const string text =
+            "Disc status: appendable\n" +
+            "Mounted Media: 11h, DVD-R Sequential\n" +
+            "Track #1: 0\n" +
+            "Track #2: 93952\n" +
+            "Last Recorded Extent: 98255\n" +
+            "Next Writable Address: 104416";
+
+        var state = MacGrowisofsDriver.ParseMediaState(text);
+
+        Assert.Equal("appendable", state.DiscStatus);
+        Assert.True(state.HasData);
+        Assert.True(state.IsAppendable);
+        Assert.Equal(93952, MacGrowisofsDriver.LastSessionStart(state));
+        Assert.Equal(104416, state.NextWritableAddress);
+    }
+
+    [Fact]
+    public void MacGrowisofs_ParsesDriveIndex()
+    {
+        const string output =
+            "   Vendor   Product           Rev   Bus SupportLevel  Interconnect\n" +
+            "1  HL-DT-ST DVD-RAM GSA-H55L 1.03  USB Unsupported   USB\n" +
+            "2  MATSHITA DVD-R   UJ-898  1.00  ATA Supported     ATA";
+
+        Assert.Equal("1", MacGrowisofsDriver.ParseDriveIndex(output));
+    }
+
+    [Fact]
+    public void MacGrowisofs_ParsesCompletedDisc_AsNotAppendable()
+    {
+        const string text =
+            "Disc status: complete\n" +
+            "Mounted Media: 10h, DVD-ROM\n" +
+            "Track #1: 0\n" +
+            "Last Recorded Extent: 4288";
+
+        var state = MacGrowisofsDriver.ParseMediaState(text);
+
+        Assert.True(state.HasData);
+        Assert.False(state.IsAppendable);
+    }
+
+    // ---------- Linux ----------
+
+    [Fact]
+    public void LinuxMkudffs_UsesUdf201_Sparable_BootareaErase()
+    {
+        var args = LinuxDiscService.BuildMkudffsArguments("/dev/sr0", "DVD-RW").ToArray();
+
+        Assert.Equal("--media-type", args[0]);
+        Assert.Equal("dvdrw", args[1]);
+        Assert.True(args.ToList().IndexOf("--media-type") < args.ToList().IndexOf("--udfrev"));
+        Assert.Equal("0x0201", args[args.ToList().IndexOf("--udfrev") + 1]);
+        Assert.Contains("--spartable", args);
+        Assert.Contains("--packetlen", args);
+        Assert.Equal("erase", args[args.ToList().IndexOf("--bootarea") + 1]);
+        Assert.Equal("/dev/sr0", args[^1]);
+    }
+
+    [Fact]
+    public void LinuxMkudffs_DvdRam_UsesDvdramMediaType()
+    {
+        var args = LinuxDiscService.BuildMkudffsArguments("/dev/sr0", "DVD-RAM").ToArray();
+        Assert.Equal("dvdram", args[1]);
+    }
+
+    [Theory]
+    [InlineData("DVD-RW", true)]
+    [InlineData("DVD+RW", true)] // 实现侧当前对 ±RW 都走 dvd+rw-format 预格式化
+    [InlineData("DVD-RAM", false)]
+    [InlineData("BD-RE", false)]
+    [InlineData(null, false)]
+    public void LinuxPreFormat_DvdRwAndPlusRw(string? media, bool expected)
+    {
+        Assert.Equal(expected, LinuxDiscService.NeedsPreFormat(media));
+    }
+
+    // ---------- Windows ----------
+
+    [Fact]
+    public void WindowsFormat_UsesUdf201_FullFormatNoQuick()
+    {
+        var args = WindowsDiscService.BuildFormatArguments("D:\\").ToArray();
+
+        Assert.Equal("D:", args[0]);
+        Assert.Contains("/FS:UDF", args);
+        Assert.Contains("/R:2.01", args);
+        Assert.Contains("/Y", args);
+        Assert.DoesNotContain("/Q", args); // 快速格式化会让结构不完整，绝不能出现
+    }
+}

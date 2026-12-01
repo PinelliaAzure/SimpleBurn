@@ -1,0 +1,62 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="SimpleBurn.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="GlassBg" Color="#F7FFFFFF" />
+          <SolidColorBrush x:Key="CardBg" Color="#8CFFFFFF" />
+          <SolidColorBrush x:Key="CardBorder" Color="#263C3C43" />
+          <SolidColorBrush x:Key="Hairline" Color="#143C3C43" />
+          <SolidColorBrush x:Key="TextPrimary" Color="#1D1D1F" />
+          <SolidColorBrush x:Key="TextSecondary" Color="#6E6E73" />
+          <SolidColorBrush x:Key="Accent" Color="#007AFF" />
+          <SolidColorBrush x:Key="AccentPressed" Color="#0067DB" />
+          <SolidColorBrush x:Key="Success" Color="#1D9E75" />
+          <SolidColorBrush x:Key="Warning" Color="#BA7517" />
+          <SolidColorBrush x:Key="Danger" Color="#FF3B30" />
+          <SolidColorBrush x:Key="SuccessTint" Color="#E3F6EB" />
+          <SolidColorBrush x:Key="WarningTint" Color="#FFF2D5" />
+          <SolidColorBrush x:Key="SecondaryTint" Color="#E8E8ED" />
+          <SolidColorBrush x:Key="GhostHover" Color="#0F007AFF" />
+          <SolidColorBrush x:Key="FieldBg" Color="#66FFFFFF" />
+          <SolidColorBrush x:Key="DropZoneBg" Color="#59FFFFFF" />
+          <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="GlassBg" Color="#F71C1C1F" />
+          <SolidColorBrush x:Key="CardBg" Color="#1FFFFFFF" />
+          <SolidColorBrush x:Key="CardBorder" Color="#3DFFFFFF" />
+          <SolidColorBrush x:Key="Hairline" Color="#24FFFFFF" />
+          <SolidColorBrush x:Key="TextPrimary" Color="#F5F5F7" />
+          <SolidColorBrush x:Key="TextSecondary" Color="#A1A1A6" />
+          <SolidColorBrush x:Key="Accent" Color="#0A84FF" />
+          <SolidColorBrush x:Key="AccentPressed" Color="#3D82FF" />
+          <SolidColorBrush x:Key="Success" Color="#30D158" />
+          <SolidColorBrush x:Key="Warning" Color="#FFD60A" />
+          <SolidColorBrush x:Key="Danger" Color="#FF453A" />
+          <SolidColorBrush x:Key="SuccessTint" Color="#1430D158" />
+          <SolidColorBrush x:Key="WarningTint" Color="#14FFD60A" />
+          <SolidColorBrush x:Key="SecondaryTint" Color="#1FFFFFFF" />
+          <SolidColorBrush x:Key="GhostHover" Color="#1F0A84FF" />
+          <SolidColorBrush x:Key="FieldBg" Color="#26FFFFFF" />
+          <SolidColorBrush x:Key="DropZoneBg" Color="#1AFFFFFF" />
+          <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
+        </ResourceDictionary>
+
+      </ResourceDictionary.ThemeDictionaries>
+
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://SimpleBurn/Assets/Converters.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://SimpleBurn/Assets/Styles.axaml" />
+  </Application.Styles>
+</Application>

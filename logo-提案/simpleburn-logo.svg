@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- 盘面主体：径向银灰 -->
+    <radialGradient id="discFace" cx="42%" cy="36%" r="78%">
+      <stop offset="0%" stop-color="#f4f5f7"/>
+      <stop offset="45%" stop-color="#dcdfe2"/>
+      <stop offset="78%" stop-color="#c4c8cc"/>
+      <stop offset="100%" stop-color="#b0b5ba"/>
+    </radialGradient>
+    <!-- 盘外缘立体圈：左上亮右下暗 -->
+    <linearGradient id="rimLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f6f7f8"/>
+      <stop offset="55%" stop-color="#cfd3d7"/>
+      <stop offset="100%" stop-color="#9aa0a7"/>
+    </linearGradient>
+    <!-- 夹持铝箔区 -->
+    <linearGradient id="hubAlu" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f0f1f3"/>
+      <stop offset="100%" stop-color="#d5d8db"/>
+    </linearGradient>
+    <!-- 橙色弧线：沿弧从亮到深 -->
+    <linearGradient id="arcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f9a03a"/>
+      <stop offset="60%" stop-color="#f07f22"/>
+      <stop offset="100%" stop-color="#e2601b"/>
+    </linearGradient>
+    <!-- 火焰外焰 -->
+    <linearGradient id="flameBody" x1="0%" y1="100%" x2="70%" y2="0%">
+      <stop offset="0%" stop-color="#e8621c"/>
+      <stop offset="55%" stop-color="#f58a25"/>
+      <stop offset="100%" stop-color="#fcae40"/>
+    </linearGradient>
+    <!-- 火焰内芯 -->
+    <linearGradient id="flameCore" x1="0%" y1="100%" x2="60%" y2="0%">
+      <stop offset="0%" stop-color="#ffb64a"/>
+      <stop offset="100%" stop-color="#ffe07a"/>
+    </linearGradient>
+    <!-- 盘面裁剪 -->
+    <clipPath id="discClip">
+      <circle cx="512" cy="512" r="445"/>
+    </clipPath>
+  </defs>
+
+  <!-- ===== 光盘主体 ===== -->
+  <!-- 外缘立体圈（含中孔挖空） -->
+  <path fill="url(#rimLight)" fill-rule="evenodd"
+        d="M 512 52
+           A 460 460 0 1 0 512 972
+           A 460 460 0 1 0 512 52 Z
+           M 512 458
+           A 54 54 0 1 1 512 566
+           A 54 54 0 1 1 512 458 Z"/>
+  <!-- 主盘面（含中孔挖空） -->
+  <path fill="url(#discFace)" fill-rule="evenodd"
+        d="M 512 67
+           A 445 445 0 1 0 512 957
+           A 445 445 0 1 0 512 67 Z
+           M 512 458
+           A 54 54 0 1 1 512 566
+           A 54 54 0 1 1 512 458 Z"/>
+
+  <!-- 同心盘轨纹理 -->
+  <g clip-path="url(#discClip)">
+    <g fill="none" stroke="#ffffff" stroke-opacity="0.20" stroke-width="1.6">
+      <circle cx="512" cy="512" r="204"/>
+      <circle cx="512" cy="512" r="234"/>
+      <circle cx="512" cy="512" r="264"/>
+      <circle cx="512" cy="512" r="294"/>
+      <circle cx="512" cy="512" r="324"/>
+      <circle cx="512" cy="512" r="354"/>
+      <circle cx="512" cy="512" r="384"/>
+      <circle cx="512" cy="512" r="414"/>
+    </g>
+    <g fill="none" stroke="#8a9097" stroke-opacity="0.12" stroke-width="1.4">
+      <circle cx="512" cy="512" r="219"/>
+      <circle cx="512" cy="512" r="249"/>
+      <circle cx="512" cy="512" r="279"/>
+      <circle cx="512" cy="512" r="309"/>
+      <circle cx="512" cy="512" r="339"/>
+      <circle cx="512" cy="512" r="369"/>
+      <circle cx="512" cy="512" r="399"/>
+      <circle cx="512" cy="512" r="429"/>
+    </g>
+    <!-- 左上柔和高光 -->
+    <ellipse cx="400" cy="330" rx="310" ry="200" fill="#ffffff" opacity="0.30"
+             transform="rotate(-18 400 330)"/>
+    <!-- 右下暗部 -->
+    <ellipse cx="640" cy="700" rx="300" ry="220" fill="#7e858c" opacity="0.10"
+             transform="rotate(-18 640 700)"/>
+  </g>
+
+  <!-- 夹持环分隔圈 -->
+  <path fill="#c6cacd" fill-rule="evenodd"
+        d="M 512 362
+           A 150 150 0 1 0 512 662
+           A 150 150 0 1 0 512 362 Z
+           M 512 458
+           A 54 54 0 1 1 512 566
+           A 54 54 0 1 1 512 458 Z"/>
+  <circle cx="512" cy="512" r="150" fill="none" stroke="#9aa0a6" stroke-opacity="0.55" stroke-width="2"/>
+  <!-- 夹持铝箔亮区 -->
+  <path fill="url(#hubAlu)" fill-rule="evenodd"
+        d="M 512 408
+           A 104 104 0 1 0 512 616
+           A 104 104 0 1 0 512 408 Z
+           M 512 458
+           A 54 54 0 1 1 512 566
+           A 54 54 0 1 1 512 458 Z"/>
+  <circle cx="512" cy="512" r="104" fill="none" stroke="#b3b8bc" stroke-opacity="0.7" stroke-width="1.5"/>
+  <!-- 中孔内缘细圈 -->
+  <circle cx="512" cy="512" r="54" fill="none" stroke="#9aa0a6" stroke-opacity="0.5" stroke-width="2"/>
+
+  <!-- ===== 橙色刻录弧线 ===== -->
+  <path fill="url(#arcGrad)" d="
+    M 106 660
+    A 432 432 0 0 0 843 790
+    L 794 749
+    A 368 368 0 0 1 166 638
+    Z"/>
+
+  <!-- ===== 火焰头 ===== -->
+  <path fill="url(#flameBody)" d="
+    M 730 782
+    C 696 730 706 648 762 586
+    C 754 652 776 672 802 668
+    C 792 628 806 596 834 570
+    C 876 638 878 730 822 792
+    C 794 820 754 812 730 782 Z"/>
+  <path fill="url(#flameCore)" d="
+    M 762 778
+    C 742 742 750 690 784 654
+    C 780 702 796 706 812 700
+    C 830 728 826 766 796 788
+    C 782 796 770 792 762 778 Z"/>
+</svg>
