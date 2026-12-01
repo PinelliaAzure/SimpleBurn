@@ -242,34 +242,14 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
 
     /// <summary>
     /// 读取盘上全部会话的文件清单。
-    /// 优先直接裸读（挂载状态下普通读可行，避免卸载打断用户）；
-    /// 实在读不了才降级为「卸载 → 读 → 回挂」。
+    /// 只走子进程扫描：读未写区域可能把光驱 read 阻塞数分钟，
+    /// 独立进程超时可 kill、设备可释放。进程内链式扫描已废弃——
+    /// 它会卡死应用线程并长期占用光驱，把后续所有读取全部拖死。
     /// </summary>
-    public IReadOnlyList<DiscSession> ReadDiscSessions(string devicePath, int expectedSessions)
+    public IReadOnlyList<DiscSession>? ReadDiscSessions(string devicePath, int expectedSessions)
     {
-        string raw = ToRawDevice(devicePath);
-        string block = ToBlockDevice(devicePath);
-
-        var starts = IsoSessionReader.ScanSessionStarts(raw, expectedSessions, out int lastExtent);
-        if (starts.Count == 0)
-        {
-            bool unmounted = false;
-            try
-            {
-                var (code, _) = RunList(DiskUtil, $"unmount {block}");
-                if (code != 0) RunList(DiskUtil, $"unmountDisk {block}");
-                unmounted = true;
-                starts = IsoSessionReader.ScanSessionStarts(raw, expectedSessions, out lastExtent);
-            }
-            finally
-            {
-                if (unmounted)
-                    RunList(DiskUtil, $"mountDisk {block.Replace("/dev/", "")}", timeoutMs: 8000);
-            }
-        }
-
-        if (starts.Count == 0) return Array.Empty<DiscSession>();
-        return IsoSessionReader.ReadSessions(raw, starts, lastExtent);
+        // 子进程失败（超时/异常）返回 null，由调用方决定退避。
+        return IsoSessionReader.ReadViaSubprocess(devicePath, expectedSessions);
     }
 
     /// <summary>写后校验：重新读盘，确认新增了会话并回报可追加状态。</summary>

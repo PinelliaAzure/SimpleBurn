@@ -209,6 +209,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         && SelectedDevice.State is not DiscState.NotRewritable;
 
     /// <summary>读取盘上全部会话（macOS 挂载器只显示第一会话，这里直接解析 ISO 9660 目录）。</summary>
+    /// <summary>会话扫描进行中（裸读期间暂停 drutil 轮询，避免 SCSI 抢占总线把光驱卡死）。</summary>
+    public bool IsSessionScanInFlight => _loadingSessions != 0;
+
     public async Task LoadSessionsAsync()
     {
         var device = SelectedDevice;
@@ -218,19 +221,27 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return;
         }
         // 防并发：上一轮还没读完时不叠加（否则 ApplySessions(empty) 会互相覆盖）。
+        // 连续失败退避：子进程扫描两次拿不到结果就停手，等用户手动刷新，避免死循环拖垮光驱。
+        if (Volatile.Read(ref _scanFailStreak) >= 2) return;
         if (Interlocked.CompareExchange(ref _loadingSessions, 1, 0) != 0) return;
         try
         {
+            // 等进行中的 drutil 轮询彻底结束再开裸读：两者并发抢 SCSI 总线会把光驱卡死。
+            // 30s 上限内等不到就放弃本轮（标志未清说明设备刷新异常，由下次轮询重新触发扫描）。
+            int spins = 0;
+            while (IsRefreshing && spins++ < 150)
+                await Task.Delay(200).ConfigureAwait(true);
+            if (IsRefreshing) return;
             var readTask = Task.Run(() => ReadSessionsCore(device.DevicePath, device.Sessions));
-            // 真机实测扫描两会话（含 ~190MB 会话间隙流式读）需要 ~45s，给足预算。
-            var finished = await Task.WhenAny(readTask, Task.Delay(TimeSpan.FromSeconds(120))).ConfigureAwait(true);
-            var sessions = finished == readTask && readTask.IsCompletedSuccessfully
-                ? readTask.Result
-                : Array.Empty<DiscSession>();
-            _marshal(() => ApplySessions(sessions));
+            // 子进程扫描 140s 内会被 kill；这里 150s 只是 UI 兜底。
+            var finished = await Task.WhenAny(readTask, Task.Delay(TimeSpan.FromSeconds(150))).ConfigureAwait(true);
+            var ok = finished == readTask && readTask.IsCompletedSuccessfully && readTask.Result is not null;
+            Volatile.Write(ref _scanFailStreak, ok ? 0 : Volatile.Read(ref _scanFailStreak) + 1);
+            _marshal(() => ApplySessions(ok ? readTask.Result! : Array.Empty<DiscSession>()));
         }
         catch
         {
+            Volatile.Write(ref _scanFailStreak, Volatile.Read(ref _scanFailStreak) + 1);
             _marshal(() => ApplySessions(Array.Empty<DiscSession>()));
         }
         finally
@@ -239,8 +250,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     }
 
-    private IReadOnlyList<DiscSession> ReadSessionsCore(string devicePath, int expectedSessions)
-        => _disc is MacOsDiscService mac ? mac.ReadDiscSessions(devicePath, expectedSessions) : Array.Empty<DiscSession>();
+    private int _scanFailStreak;
+
+    private IReadOnlyList<DiscSession>? ReadSessionsCore(string devicePath, int expectedSessions)
+        => _disc is MacOsDiscService mac ? mac.ReadDiscSessions(devicePath, expectedSessions) : null;
 
     private void ApplySessions(IReadOnlyList<DiscSession> sessions)
     {

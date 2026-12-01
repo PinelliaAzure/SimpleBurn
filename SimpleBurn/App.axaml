@@ -6,10 +6,10 @@
       <ResourceDictionary.ThemeDictionaries>
 
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="GlassBg" Color="#F7FFFFFF" />
-          <SolidColorBrush x:Key="CardBg" Color="#8CFFFFFF" />
-          <SolidColorBrush x:Key="CardBorder" Color="#263C3C43" />
-          <SolidColorBrush x:Key="Hairline" Color="#143C3C43" />
+          <SolidColorBrush x:Key="GlassBg" Color="#F2F2F7" />
+          <SolidColorBrush x:Key="CardBg" Color="#FFFFFFFF" />
+          <SolidColorBrush x:Key="CardBorder" Color="#E3E3E8" />
+          <SolidColorBrush x:Key="Hairline" Color="#ECECF0" />
           <SolidColorBrush x:Key="TextPrimary" Color="#1D1D1F" />
           <SolidColorBrush x:Key="TextSecondary" Color="#6E6E73" />
           <SolidColorBrush x:Key="Accent" Color="#007AFF" />
@@ -19,18 +19,18 @@
           <SolidColorBrush x:Key="Danger" Color="#FF3B30" />
           <SolidColorBrush x:Key="SuccessTint" Color="#E3F6EB" />
           <SolidColorBrush x:Key="WarningTint" Color="#FFF2D5" />
-          <SolidColorBrush x:Key="SecondaryTint" Color="#E8E8ED" />
-          <SolidColorBrush x:Key="GhostHover" Color="#0F007AFF" />
-          <SolidColorBrush x:Key="FieldBg" Color="#66FFFFFF" />
-          <SolidColorBrush x:Key="DropZoneBg" Color="#59FFFFFF" />
+          <SolidColorBrush x:Key="SecondaryTint" Color="#EFEFF4" />
+          <SolidColorBrush x:Key="GhostHover" Color="#14007AFF" />
+          <SolidColorBrush x:Key="FieldBg" Color="#F5F5F8" />
+          <SolidColorBrush x:Key="DropZoneBg" Color="#F7F7FA" />
           <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="GlassBg" Color="#F71C1C1F" />
-          <SolidColorBrush x:Key="CardBg" Color="#1FFFFFFF" />
-          <SolidColorBrush x:Key="CardBorder" Color="#3DFFFFFF" />
-          <SolidColorBrush x:Key="Hairline" Color="#24FFFFFF" />
+          <SolidColorBrush x:Key="GlassBg" Color="#1E1E20" />
+          <SolidColorBrush x:Key="CardBg" Color="#2A2A2C" />
+          <SolidColorBrush x:Key="CardBorder" Color="#3A3A3C" />
+          <SolidColorBrush x:Key="Hairline" Color="#363638" />
           <SolidColorBrush x:Key="TextPrimary" Color="#F5F5F7" />
           <SolidColorBrush x:Key="TextSecondary" Color="#A1A1A6" />
           <SolidColorBrush x:Key="Accent" Color="#0A84FF" />
@@ -40,10 +40,10 @@
           <SolidColorBrush x:Key="Danger" Color="#FF453A" />
           <SolidColorBrush x:Key="SuccessTint" Color="#1430D158" />
           <SolidColorBrush x:Key="WarningTint" Color="#14FFD60A" />
-          <SolidColorBrush x:Key="SecondaryTint" Color="#1FFFFFFF" />
-          <SolidColorBrush x:Key="GhostHover" Color="#1F0A84FF" />
-          <SolidColorBrush x:Key="FieldBg" Color="#26FFFFFF" />
-          <SolidColorBrush x:Key="DropZoneBg" Color="#1AFFFFFF" />
+          <SolidColorBrush x:Key="SecondaryTint" Color="#333338" />
+          <SolidColorBrush x:Key="GhostHover" Color="#2A0A84FF" />
+          <SolidColorBrush x:Key="FieldBg" Color="#3A3A3C" />
+          <SolidColorBrush x:Key="DropZoneBg" Color="#333336" />
           <SolidColorBrush x:Key="OnAccent" Color="#FFFFFFFF" />
         </ResourceDictionary>
 

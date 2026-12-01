@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
+using System.Linq;
+using System.Text.Json;
+
 using SimpleBurn.Models;
 
 namespace SimpleBurn.Services;
@@ -137,7 +140,7 @@ public static class IsoSessionReader
     /// 扫描窗口给 256MB 余量；流式顺序读 + 时间预算兜底。
     /// </summary>
     private const int SessionGapScanSectors = 131072;
-    private const int ScanChunkSectors = 256;
+    private const int ScanChunkSectors = 512;
     private static readonly TimeSpan ScanTimeBudget = TimeSpan.FromSeconds(120);
 
     /// <summary>
@@ -354,4 +357,114 @@ public static class IsoSessionReader
         }
         return buffer;
     }
+
+    // ---------- 子进程扫描（防卡死） ----------
+    //
+    // 裸读未写入区域时，光驱可能把单次 read 阻塞数分钟，且 in-process FileStream
+    // 无法取消（内核 read 不响应 CancellationToken），卡住的扫描会一直占着 /dev/rdiskN，
+    // 挡住后续刻录。把整条扫描链放进独立进程，父进程超时即 Kill(entireProcessTree)，
+    // 设备随之释放。
+
+    private const int SubprocessScanTimeoutMs = 140_000;
+
+    /// <summary>
+    /// 在独立进程里跑会话扫描。成功返回会话列表（可能空表 = 没扫到），失败返回 null。
+    /// </summary>
+    public static IReadOnlyList<DiscSession>? ReadViaSubprocess(string devicePath, int expectedSessions)
+    {
+        string exe = Environment.ProcessPath ?? "SimpleBurn";
+        var args = new List<string>();
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            args.Add(Path.Combine(AppContext.BaseDirectory, "SimpleBurn.dll"));
+        args.Add("scan-sessions");
+        args.Add(devicePath);
+        args.Add(expectedSessions.ToString());
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var proc = new Process { StartInfo = psi, EnableRaisingEvents = false };
+            proc.Start();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            if (!proc.WaitForExit(SubprocessScanTimeoutMs))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* 进程已退出 */ }
+                return null;
+            }
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            foreach (var line in stdout.Split('\n'))
+                if (line.StartsWith("SESSIONS:", StringComparison.Ordinal))
+                    return JsonSerializer.Deserialize<List<DiscSession>>(line["SESSIONS:".Length..]);
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void LogStage(string message)
+    {
+        try
+        {
+            File.AppendAllText(
+                "/tmp/simpleburn_scan.log",
+                $"{DateTime.Now:HH:mm:ss.fff} pid={Environment.ProcessId} {message}\n");
+        }
+        catch
+        {
+            // 日志失败不影响扫描
+        }
+    }
+
+    /// <summary>scan-sessions CLI 模式：打印 SESSIONS:{json} 后退出，绝不初始化 GUI。</summary>
+    public static int RunCliScan(string devicePath, int expectedSessions)
+    {
+        try
+        {
+            string raw = devicePath.Contains("/dev/rdisk", StringComparison.Ordinal)
+                ? devicePath
+                : devicePath.Replace("/dev/disk", "/dev/rdisk");
+            // 快路径（秒级）：保持挂载原样，mediainfo 只读打开设备拿各轨道起点，
+            // 然后只读各会话的目录数据。既不卸载挂载（unmount 在慢光驱上会挂死），
+            // 也不流式读 ~190MB 会话间隙（读未写区域可能把光驱卡死数分钟）。
+            LogStage("start");
+            var state = MacGrowisofsDriver.QueryMediaState(raw);
+            LogStage($"mediainfo-done tracks={state?.TrackStarts.Count ?? -1} last={state?.LastRecordedExtent ?? -1}");
+            if (state is { TrackStarts.Count: > 0 })
+            {
+                var starts = state.TrackStarts
+                    .Where(s => s <= state.LastRecordedExtent)
+                    .Distinct()
+                    .OrderBy(s => s)
+                    .ToList();
+                if (starts.Count > 0)
+                {
+                    var sessions = ReadSessions(raw, starts, state.LastRecordedExtent);
+                    LogStage("read-done");
+                    Console.Out.WriteLine("SESSIONS:" + JsonSerializer.Serialize(sessions));
+                    return 0;
+                }
+            }
+
+            // 无兜底：mediainfo 拿不到轨道起点就放弃本轮（链式间隙扫描会卡死慢光驱，禁止在运行时使用）。
+            LogStage("no-starts");
+            Console.Error.WriteLine("mediainfo 未返回可用轨道起点");
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+
 }

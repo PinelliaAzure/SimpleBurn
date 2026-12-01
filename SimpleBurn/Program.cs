@@ -18,6 +18,14 @@ sealed class Program
             return;
         }
 
+        // 会话扫描 CLI 模式：独立进程裸读设备（可被父进程 kill），输出 SESSIONS:{json} 后退出。
+        if (args.Length >= 3 && args[0] == "scan-sessions"
+            && int.TryParse(args[2], out int expected))
+        {
+            Environment.ExitCode = IsoSessionReader.RunCliScan(args[1], expected);
+            return;
+        }
+
         AppLogger.Info("简单刻录启动");
 
         try

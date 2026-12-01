@@ -43,7 +43,7 @@ public partial class MainWindow : Window
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _refreshTimer.Tick += async (_, _) =>
         {
-            if (!Vm.IsBusy && !Vm.IsRefreshing)
+            if (!Vm.IsBusy && !Vm.IsRefreshing && !Vm.IsSessionScanInFlight)
                 await Vm.RefreshDevicesAsync();
         };
     }
