@@ -148,26 +148,39 @@ internal static class MacGrowisofsDriver
     }
 
     /// <summary>首会话：growisofs -Z 直接写盘（不加 -dvd-compat，光盘保持可追加）。</summary>
-    internal static IReadOnlyList<string> BuildFirstSessionArguments(string rawDevice, string volumeLabel, string stagingDirectory) =>
-        new[]
-        {
+    internal static IReadOnlyList<string> BuildFirstSessionArguments(string rawDevice, string volumeLabel, string stagingDirectory, int speed = 0) =>
+        WithSpeed(speed,
+        [
             "-Z", rawDevice,
             "-R", "-J",
             "-V", SanitizeLabel(volumeLabel),
             "-input-charset", "utf-8",
             stagingDirectory,
-        };
+        ]);
 
     /// <summary>追加会话：growisofs -M 在现有会话后继续写（mkisofs 参数与首会话一致）。</summary>
-    internal static IReadOnlyList<string> BuildAppendSessionArguments(string rawDevice, string volumeLabel, string stagingDirectory) =>
-        new[]
-        {
+    internal static IReadOnlyList<string> BuildAppendSessionArguments(string rawDevice, string volumeLabel, string stagingDirectory, int speed = 0) =>
+        WithSpeed(speed,
+        [
             "-M", rawDevice,
             "-R", "-J",
             "-V", SanitizeLabel(volumeLabel),
             "-input-charset", "utf-8",
             stagingDirectory,
-        };
+        ]);
+
+    /// <summary>直接烧录现成 ISO 镜像：growisofs -Z dev=image（同样不加 -dvd-compat，保持可追加）。</summary>
+    internal static IReadOnlyList<string> BuildIsoBurnArguments(string rawDevice, string isoPath, int speed = 0) =>
+        WithSpeed(speed, ["-Z", $"{rawDevice}={isoPath}"]);
+
+    /// <summary>速度 > 0 时在最前面加 -speed 参数（growisofs 选项要放在 -Z/-M 之前）。</summary>
+    internal static IReadOnlyList<string> WithSpeed(int speed, IReadOnlyList<string> args)
+    {
+        if (speed <= 0) return args;
+        var merged = new List<string>(args.Count + 2) { "-speed", speed.ToString() };
+        merged.AddRange(args);
+        return merged;
+    }
 
     /// <summary>growisofs 的输出文件：调用传入的 mkisofs，但把 `-M -`（stdin）转成临时文件。</summary>
     internal static string BuildMkisofsWrapperScript(string realMkisofsPath)
@@ -213,8 +226,34 @@ internal static class MacGrowisofsDriver
     /// <summary>
     /// 用 growisofs 烧录 staging 目录。进度按「已用时间 / 估算时间」推进（40%–97%）。
     /// </summary>
-    internal static async Task BurnAsync(
+    internal static Task BurnAsync(
         string rawDevice, string stagingDirectory, string volumeLabel, bool append,
+        IProgress<WriteProgress>? progress, Action<string> logLine,
+        Stopwatch overall, CancellationToken ct, int speed = 0)
+    {
+        var args = append
+            ? BuildAppendSessionArguments(rawDevice, volumeLabel, stagingDirectory, speed)
+            : BuildFirstSessionArguments(rawDevice, volumeLabel, stagingDirectory, speed);
+        long stagingBytes = DirectorySize(stagingDirectory);
+        return RunGrowisofsAsync(rawDevice, args, stagingBytes, append ? "追加会话" : "首个会话",
+            progress, logLine, overall, ct);
+    }
+
+    /// <summary>直接烧录现成 ISO 镜像（growisofs -Z dev=image），同样保持光盘可追加。</summary>
+    internal static Task BurnImageAsync(
+        string rawDevice, string isoPath, int speed,
+        IProgress<WriteProgress>? progress, Action<string> logLine,
+        Stopwatch overall, CancellationToken ct)
+    {
+        long imageBytes = 0;
+        try { imageBytes = new FileInfo(isoPath).Length; } catch { /* ignore */ }
+        return RunGrowisofsAsync(rawDevice, BuildIsoBurnArguments(rawDevice, isoPath, speed),
+            imageBytes, "ISO 镜像", progress, logLine, overall, ct);
+    }
+
+    /// <summary>启动 growisofs 并推进进度（按数据量估算时长，40%–97%）。</summary>
+    private static async Task RunGrowisofsAsync(
+        string rawDevice, IReadOnlyList<string> args, long bytes, string what,
         IProgress<WriteProgress>? progress, Action<string> logLine,
         Stopwatch overall, CancellationToken ct)
     {
@@ -233,21 +272,15 @@ internal static class MacGrowisofsDriver
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            var args = append
-                ? BuildAppendSessionArguments(rawDevice, volumeLabel, stagingDirectory)
-                : BuildFirstSessionArguments(rawDevice, volumeLabel, stagingDirectory);
             foreach (string a in args) psi.ArgumentList.Add(a);
             psi.Environment["MKISOFS"] = wrapper;
 
-            logLine(append
-                ? "开始追加会话（growisofs -M，光盘保持可追加）。"
-                : "开始写入首个会话（growisofs -Z，光盘保持可追加）。");
+            logLine($"开始写入{what}（growisofs {rawDevice}，光盘保持可追加）。");
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 growisofs。");
             var errTask = p.StandardError.ReadToEndAsync(ct);
 
-            // growisofs 不输出百分比，按目录体积估算时间（4x ≈ 5.5MB/s）。
-            long stagingBytes = DirectorySize(stagingDirectory);
-            double estimatedSeconds = Math.Max(5, stagingBytes / (1024.0 * 1024.0) / 5.5);
+            // growisofs 不输出百分比，按数据体积估算时间（4x ≈ 5.5MB/s）。
+            double estimatedSeconds = Math.Max(5, bytes / (1024.0 * 1024.0) / 5.5);
             var sw = Stopwatch.StartNew();
             string? line;
             string lastLine = string.Empty;
@@ -266,8 +299,8 @@ internal static class MacGrowisofsDriver
                     Percent = Math.Min(97, pct),
                     Stage = "刻录光盘",
                     Detail = "正在刻录（" + Math.Min(100, (int)(fraction * 100)) + "%）",
-                    BytesWritten = stagingBytes,
-                    TotalBytes = stagingBytes,
+                    BytesWritten = bytes,
+                    TotalBytes = bytes,
                     Elapsed = overall.Elapsed,
                     Remaining = TimeSpan.FromSeconds(Math.Max(0, estimatedSeconds - sw.Elapsed.TotalSeconds))
                 });
@@ -281,7 +314,7 @@ internal static class MacGrowisofsDriver
                 if (detail.Length > 600) detail = detail[^600..];
                 throw new InvalidOperationException($"刻录失败（growisofs 退出码 {p.ExitCode}）：{detail}");
             }
-            logLine("growisofs 刻录完成（光盘保持可追加）。");
+            logLine($"growisofs 刻录完成（{what}已写入，光盘保持可追加）。");
         }
         finally
         {

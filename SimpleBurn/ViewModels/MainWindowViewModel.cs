@@ -27,8 +27,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     /// <summary>0 = 空闲，1 = 正在后台探测光驱（防止定时刷新叠加）。</summary>
     private int _refreshing;
 
+    /// <summary>0 = 空闲，1 = 正在读取盘上会话（防止并发互相覆盖结果）。</summary>
+    private int _loadingSessions;
+
     public ObservableCollection<DiscDevice> Devices { get; } = new();
     public ObservableCollection<PendingFile> Files { get; } = new();
+    public ObservableCollection<DiscSession> Sessions { get; } = new();
 
     private DiscDevice? _selectedDevice;
     public DiscDevice? SelectedDevice
@@ -42,6 +46,46 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         get => _ejectAfterWrite;
         set => Set(ref _ejectAfterWrite, value);
+    }
+
+    private string _volumeLabel = "SIMPLEBURN";
+    /// <summary>ISO 卷标（只保留大写字母数字连字符下划线，超 32 字符截断）。</summary>
+    public string VolumeLabel
+    {
+        get => _volumeLabel;
+        set => Set(ref _volumeLabel, value);
+    }
+
+    /// <summary>刻录速度选项（自动 = 光驱自己决定）。</summary>
+    public IReadOnlyList<string> SpeedOptions { get; } = ["自动", "1×", "2×", "4×", "6×", "8×"];
+
+    private string _selectedSpeed = "自动";
+    public string SelectedSpeed
+    {
+        get => _selectedSpeed;
+        set => Set(ref _selectedSpeed, value);
+    }
+
+    public int SelectedSpeedValue => SelectedSpeed switch
+    {
+        "1×" => 1, "2×" => 2, "4×" => 4, "6×" => 6, "8×" => 8,
+        _ => 0
+    };
+
+    private bool _writeSha256;
+    /// <summary>写盘时在根目录生成 SHA256SUMS.txt 校验清单。</summary>
+    public bool WriteSha256
+    {
+        get => _writeSha256;
+        set => Set(ref _writeSha256, value);
+    }
+
+    private bool _verifyAfterWrite = true;
+    /// <summary>写完后重新读盘校验会话状态。</summary>
+    public bool VerifyAfterWrite
+    {
+        get => _verifyAfterWrite;
+        set => Set(ref _verifyAfterWrite, value);
     }
 
     private bool _isBusy;
@@ -123,6 +167,91 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         : Math.Clamp((double)SelectedDevice.UsedBytes / SelectedDevice.CapacityBytes, 0, 1);
 
     // ------------------------------------------------------------------
+    // ISO 直烧 / 会话历史 / 兼容性警告
+    // ------------------------------------------------------------------
+
+    /// <summary>只添加了一个 .iso/.img 文件时启用直烧（跳过整理，直接 growisofs 写镜像）。</summary>
+    public string? IsoImagePath
+    {
+        get
+        {
+            if (Files.Count != 1 || Files[0].IsDirectory) return null;
+            string ext = Path.GetExtension(Files[0].Path).ToLowerInvariant();
+            return ext is ".iso" or ".img" ? Files[0].Path : null;
+        }
+    }
+
+    public bool IsIsoBurn => IsoImagePath is not null;
+
+    public bool HasSessions => Sessions.Count > 0;
+
+    public string SessionsSummary => Sessions.Count == 0 ? string.Empty : $"盘上已有 {Sessions.Count} 个会话";
+
+    public string SessionsCardTitle => HasSessions ? SessionsSummary : "盘上内容";
+
+    /// <summary>文件名 / 层级对 ISO 9660 + Joliet 的兼容性警告（前 3 条）。</summary>
+    public string CompatWarnings
+    {
+        get
+        {
+            var warnings = NameCompatibilityChecker.Check(Files);
+            if (warnings.Count == 0) return string.Empty;
+            string head = string.Join("；", warnings.Take(3));
+            return warnings.Count > 3 ? $"{head} 等 {warnings.Count} 条警告" : head;
+        }
+    }
+
+    public bool HasCompatWarnings => CompatWarnings.Length > 0;
+
+    /// <summary>写入选项卡：有盘且选了文件（可写状态）才显示。</summary>
+    public bool IsOptionsVisible => SelectedDevice is not null
+        && Files.Count > 0
+        && SelectedDevice.State is not DiscState.NotRewritable;
+
+    /// <summary>读取盘上全部会话（macOS 挂载器只显示第一会话，这里直接解析 ISO 9660 目录）。</summary>
+    public async Task LoadSessionsAsync()
+    {
+        var device = SelectedDevice;
+        if (!PlatformHelper.IsMacOS || device is null || device.Sessions == 0)
+        {
+            ApplySessions(Array.Empty<DiscSession>());
+            return;
+        }
+        // 防并发：上一轮还没读完时不叠加（否则 ApplySessions(empty) 会互相覆盖）。
+        if (Interlocked.CompareExchange(ref _loadingSessions, 1, 0) != 0) return;
+        try
+        {
+            var readTask = Task.Run(() => ReadSessionsCore(device.DevicePath, device.Sessions));
+            // 真机实测扫描两会话（含 ~190MB 会话间隙流式读）需要 ~45s，给足预算。
+            var finished = await Task.WhenAny(readTask, Task.Delay(TimeSpan.FromSeconds(120))).ConfigureAwait(true);
+            var sessions = finished == readTask && readTask.IsCompletedSuccessfully
+                ? readTask.Result
+                : Array.Empty<DiscSession>();
+            _marshal(() => ApplySessions(sessions));
+        }
+        catch
+        {
+            _marshal(() => ApplySessions(Array.Empty<DiscSession>()));
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _loadingSessions, 0);
+        }
+    }
+
+    private IReadOnlyList<DiscSession> ReadSessionsCore(string devicePath, int expectedSessions)
+        => _disc is MacOsDiscService mac ? mac.ReadDiscSessions(devicePath, expectedSessions) : Array.Empty<DiscSession>();
+
+    private void ApplySessions(IReadOnlyList<DiscSession> sessions)
+    {
+        Sessions.Clear();
+        foreach (var session in sessions) Sessions.Add(session);
+        Raise(nameof(HasSessions));
+        Raise(nameof(SessionsSummary));
+        Raise(nameof(SessionsCardTitle));
+    }
+
+    // ------------------------------------------------------------------
     // 介质体检 / 本次写入预览
     // ------------------------------------------------------------------
 
@@ -146,6 +275,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             var device = SelectedDevice;
             if (device is null || Files.Count == 0) return string.Empty;
             if (device.State == DiscState.NotRewritable) return "这张光盘已关闭，无法再写入";
+            if (IsIsoBurn)
+            {
+                return device.State == DiscState.Blank
+                    ? "直接烧录 ISO 镜像（第 1 会话，烧完仍可追加）"
+                    : "ISO 镜像只能写入空白光盘";
+            }
             if (PlannedAvailable > 0 && PlannedNeed > PlannedAvailable)
                 return "空间不足，换一张盘或减少文件";
             return device.Sessions > 0
@@ -163,6 +298,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             string media = string.IsNullOrWhiteSpace(device.MediaType) ? "光盘" : device.MediaType;
             if (device.State == DiscState.NotRewritable)
                 return $"{media} · 已用 {FormatBytes(device.UsedBytes)} · 请换一张空白 DVD-R 或可擦写盘";
+            if (IsIsoBurn)
+            {
+                string hint = device.State == DiscState.Blank
+                    ? $"容量 {FormatBytes(device.CapacityBytes)}"
+                    : "换一张空白盘后重试";
+                return $"{media} · 镜像 {TotalFilesText} · {hint}";
+            }
             string availText = device.State == DiscState.Blank
                 ? $"容量 {FormatBytes(device.CapacityBytes)}"
                 : $"可用 {FormatBytes(PlannedAvailable)}";
@@ -178,7 +320,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public string PrimaryButtonText => SelectedDevice?.State switch
     {
-        DiscState.Blank => "初始化并写入",
+        DiscState.Blank => IsIsoBurn ? "烧录镜像" : "初始化并写入",
         DiscState.ReadyUdf201 => "追加文件",
         DiscState.NeedsFormat => "格式化并写入",
         _ => "写入光盘"
@@ -256,14 +398,30 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         // 优先选中可写的盘，否则选第一张；选中状态不变时也刷新容量相关绑定。
         var pick = Devices.FirstOrDefault(d => d.State is DiscState.Blank or DiscState.ReadyUdf201)
                    ?? Devices[0];
-        SelectedDevice = pick;
+
+        // 关键：只有设备（路径/状态/会话数）真的变化时才走 setter。
+        // setter 会触发 LoadSessionsAsync（macOS 上要卸载/回挂光盘），
+        // 定时刷新每 4 秒重建对象，若不拦截会反复弹挂载，访达图标不停闪。
+        if (DeviceKey(pick) != DeviceKey(SelectedDevice))
+        {
+            SelectedDevice = pick;
+        }
+        else
+        {
+            _selectedDevice = pick;
+            Raise(nameof(SelectedDevice));
+        }
         RaiseCapacity();
     }
+
+    private static string DeviceKey(DiscDevice? d)
+        => d is null ? string.Empty : $"{d.DevicePath}|{d.State}|{d.Sessions}";
 
     private void OnSelectedDeviceChanged()
     {
         UpdateStatusFromDevice();
         RaiseCapacity();
+        _ = LoadSessionsAsync();
     }
 
     private void RaiseCapacity()
@@ -276,6 +434,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         Raise(nameof(PlanTitle));
         Raise(nameof(PlanDetail));
         Raise(nameof(PlanTone));
+        Raise(nameof(IsOptionsVisible));
+    }
+
+    /// <summary>文件列表变化后刷新所有派生绑定。</summary>
+    private void RaiseFilesChanged()
+    {
+        Raise(nameof(CanWrite));
+        Raise(nameof(TotalFilesBytes));
+        Raise(nameof(TotalFilesText));
+        Raise(nameof(IsoImagePath));
+        Raise(nameof(IsIsoBurn));
+        Raise(nameof(CompatWarnings));
+        Raise(nameof(HasCompatWarnings));
+        RaiseCapacity();
     }
 
     private void UpdateStatusForNoDisc()
@@ -350,28 +522,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 SizeBytes = size
             });
         }
-        Raise(nameof(CanWrite));
-        Raise(nameof(TotalFilesBytes));
-        Raise(nameof(TotalFilesText));
-        RaiseCapacity();
+        RaiseFilesChanged();
     }
 
     public void RemoveFile(PendingFile file)
     {
         Files.Remove(file);
-        Raise(nameof(CanWrite));
-        Raise(nameof(TotalFilesBytes));
-        Raise(nameof(TotalFilesText));
-        RaiseCapacity();
+        RaiseFilesChanged();
     }
 
     public void ClearFiles()
     {
         Files.Clear();
-        Raise(nameof(CanWrite));
-        Raise(nameof(TotalFilesBytes));
-        Raise(nameof(TotalFilesText));
-        RaiseCapacity();
+        RaiseFilesChanged();
     }
 
     /// <summary>写入前校验：容量是否足够。返回 null 表示可以写，否则返回阻止原因。</summary>
@@ -383,6 +546,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return PlatformHelper.IsMacOS
                 ? "这张光盘已经关闭（不可追加），请换一张空白 DVD-R 或可擦写盘。"
                 : "这张光盘不可反复写，请换用 DVD-RW / DVD+RW / DVD-RAM。";
+
+        // ISO 直烧只能在空白盘上（追加会话无法直接合并现成镜像）。
+        if (IsIsoBurn && SelectedDevice.State != DiscState.Blank)
+            return "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。";
 
         long need = TotalFilesBytes;
         long available = SelectedDevice.State == DiscState.Blank
@@ -404,7 +571,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             Device = SelectedDevice,
             Files = Files.ToList(),
             NeedsFormat = SelectedDevice.State is DiscState.Blank or DiscState.NeedsFormat,
-            EjectAfterWrite = EjectAfterWrite
+            EjectAfterWrite = EjectAfterWrite,
+            VolumeLabel = VolumeLabel,
+            Speed = SelectedSpeedValue,
+            VerifyAfterWrite = VerifyAfterWrite,
+            WriteSha256Manifest = WriteSha256,
+            IsoImagePath = IsoImagePath
         };
 
         IsBusy = true;
@@ -422,8 +594,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         try
         {
             await _executor.WriteAsync(request, progress, _writeCts.Token);
-            Log($"写入完成：{request.Files.Count} 项，{FormatBytes(request.Files.Sum(f => f.SizeBytes))}");
+            Log(IsIsoBurn
+                ? $"写入完成：ISO 镜像（{FormatBytes(request.Files.Sum(f => f.SizeBytes))}）"
+                : $"写入完成：{request.Files.Count} 项，{FormatBytes(request.Files.Sum(f => f.SizeBytes))}");
             await RefreshDevicesAsync(); // 写完后重新探测，状态应从空白变成可追加
+            await LoadSessionsAsync();   // 并刷新盘上会话历史
             return true;
         }
         catch (OperationCanceledException)

@@ -92,16 +92,24 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 "缺少刻录组件：请先安装 Homebrew 的 dvd+rw-tools 与 cdrtools（brew install dvd+rw-tools cdrtools）。");
 
         var files = request.Files;
-        if (files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
+        bool isIsoBurn = !string.IsNullOrEmpty(request.IsoImagePath);
+        if (!isIsoBurn && files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
 
         string raw = ToRawDevice(request.Device.DevicePath);
         string block = ToBlockDevice(request.Device.DevicePath);
         string driveIndex = QueryDriveIndex();
         string tempRoot = Path.Combine(Path.GetTempPath(), "simpleburn-" + Guid.NewGuid().ToString("N")[..8]);
         string staging = Path.Combine(tempRoot, "stage");
+        string volumeLabel = MacGrowisofsDriver.SanitizeLabel(
+            string.IsNullOrWhiteSpace(request.VolumeLabel) ? VolumeLabel : request.VolumeLabel);
         long total = ComputeTotalBytes(files);
+        if (isIsoBurn && total <= 0)
+        {
+            try { total = new FileInfo(request.IsoImagePath!).Length; } catch { /* ignore */ }
+        }
         var sw = Stopwatch.StartNew();
         bool appended = false;
+        int sessionsBefore = 0;
 
         try
         {
@@ -113,10 +121,16 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
 
             // 2. 读取媒体状态，决定首会话还是追加。
             var state = MacGrowisofsDriver.QueryMediaState(raw);
-            appended = state is { HasData: true } && state.IsAppendable && !request.NeedsFormat;
+            sessionsBefore = state?.TrackStarts.Count ?? 0;
+            appended = !isIsoBurn && state is { HasData: true } && state.IsAppendable && !request.NeedsFormat;
             if (state is { HasData: true } && !state.IsAppendable && !request.NeedsFormat)
             {
                 throw new InvalidOperationException("这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
+            }
+            if (isIsoBurn && state is { HasData: true })
+            {
+                throw new InvalidOperationException(
+                    "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。");
             }
 
             // 3. 需要重写的旧盘（UDF / 其他文件系统）：可擦写介质先快速擦除。
@@ -127,22 +141,51 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 RunList(DiskUtil, $"unmount {block}");
             }
 
-            // 4. 整理文件到临时目录。
-            progress.Report(Stage(6, "整理文件", "复制到临时目录", 0, total, sw));
-            long staged = 0;
-            StageInto(files, staging, n =>
+            if (isIsoBurn)
             {
-                staged += n;
-                int pct = total > 0 ? 6 + (int)Math.Clamp(34L * staged / total, 0, 34) : 40;
-                progress.Report(Stage(pct, "整理文件", $"已整理 {staged / 1024 / 1024} MB", staged, total, sw));
-            }, ct);
+                // 4a. ISO 直烧：跳过整理，直接 growisofs -Z dev=image.iso。
+                progress.Report(Stage(10, "刻录镜像", "直接写入 ISO 文件", 0, total, sw));
+                await MacGrowisofsDriver.BurnImageAsync(raw, request.IsoImagePath!, request.Speed,
+                        progress, line => AppLogger.Info(line), sw, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                // 4. 整理文件到临时目录。
+                progress.Report(Stage(6, "整理文件", "复制到临时目录", 0, total, sw));
+                long staged = 0;
+                StageInto(files, staging, n =>
+                {
+                    staged += n;
+                    int pct = total > 0 ? 6 + (int)Math.Clamp(28L * staged / total, 0, 28) : 34;
+                    progress.Report(Stage(pct, "整理文件", $"已整理 {staged / 1024 / 1024} MB", staged, total, sw));
+                }, ct);
 
-            // 5. growisofs 烧录（首会话 -Z / 追加 -M；都不加 -dvd-compat，光盘保持可追加）。
-            progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
-            await MacGrowisofsDriver.BurnAsync(raw, staging, VolumeLabel, appended, progress, _ => { }, sw, ct)
-                .ConfigureAwait(false);
+                // 5. 可选：生成 SHA-256 校验清单（放在盘根目录）。
+                if (request.WriteSha256Manifest)
+                {
+                    progress.Report(Stage(36, "生成校验清单", "计算 SHA-256", staged, total, sw));
+                    int hashed = await WriteSha256ManifestAsync(staging, ct).ConfigureAwait(false);
+                    AppLogger.Info($"SHA-256 清单已生成：{hashed} 个文件");
+                }
 
-            progress.Report(Stage(98, "收尾", "整理光盘", total, total, sw));
+                // 6. growisofs 烧录（首会话 -Z / 追加 -M；都不加 -dvd-compat，光盘保持可追加）。
+                progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
+                await MacGrowisofsDriver.BurnAsync(raw, staging, volumeLabel, appended, progress,
+                        line => AppLogger.Info(line), sw, ct, request.Speed)
+                    .ConfigureAwait(false);
+            }
+
+            // 7. 写后校验：重新读盘确认新增会话（在弹盘之前做）。
+            if (request.VerifyAfterWrite)
+            {
+                progress.Report(Stage(94, "校验光盘", "重新读取会话状态", total, total, sw));
+                string verdict = VerifyAfterBurn(raw, sessionsBefore, appended);
+                AppLogger.Info(verdict);
+                progress.Report(Stage(96, "校验通过", verdict, total, total, sw));
+            }
+
+            progress.Report(Stage(96, "收尾", "整理光盘", total, total, sw));
         }
         catch (OperationCanceledException)
         {
@@ -169,8 +212,76 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         }
 
         progress.Report(Stage(100, "完成",
-            appended ? "已追加新会话，可继续追加或取出光盘" : "首个会话写入完成，可继续追加或取出光盘",
+            appended ? "已追加新会话，可继续追加或取出光盘" : "写入完成，可继续追加或取出光盘",
             total, total, sw));
+    }
+
+    /// <summary>在 staging 根目录生成 SHA256SUMS.txt（相对路径，sha256sum 兼容格式）。</summary>
+    private static async Task<int> WriteSha256ManifestAsync(string staging, CancellationToken ct)
+    {
+        string manifestPath = Path.Combine(staging, "SHA256SUMS.txt");
+        int count = 0;
+        await using (var writer = new StreamWriter(manifestPath, append: false))
+        {
+            var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal);
+            foreach (string path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                string relative = Path.GetRelativePath(staging, path);
+                if (relative == "SHA256SUMS.txt") continue;
+                await using var stream = File.OpenRead(path);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                string hash = Convert.ToHexString(await sha.ComputeHashAsync(stream, ct).ConfigureAwait(false));
+                await writer.WriteLineAsync($"{hash}  {relative}").ConfigureAwait(false);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// 读取盘上全部会话的文件清单。
+    /// 优先直接裸读（挂载状态下普通读可行，避免卸载打断用户）；
+    /// 实在读不了才降级为「卸载 → 读 → 回挂」。
+    /// </summary>
+    public IReadOnlyList<DiscSession> ReadDiscSessions(string devicePath, int expectedSessions)
+    {
+        string raw = ToRawDevice(devicePath);
+        string block = ToBlockDevice(devicePath);
+
+        var starts = IsoSessionReader.ScanSessionStarts(raw, expectedSessions, out int lastExtent);
+        if (starts.Count == 0)
+        {
+            bool unmounted = false;
+            try
+            {
+                var (code, _) = RunList(DiskUtil, $"unmount {block}");
+                if (code != 0) RunList(DiskUtil, $"unmountDisk {block}");
+                unmounted = true;
+                starts = IsoSessionReader.ScanSessionStarts(raw, expectedSessions, out lastExtent);
+            }
+            finally
+            {
+                if (unmounted)
+                    RunList(DiskUtil, $"mountDisk {block.Replace("/dev/", "")}", timeoutMs: 8000);
+            }
+        }
+
+        if (starts.Count == 0) return Array.Empty<DiscSession>();
+        return IsoSessionReader.ReadSessions(raw, starts, lastExtent);
+    }
+
+    /// <summary>写后校验：重新读盘，确认新增了会话并回报可追加状态。</summary>
+    internal static string VerifyAfterBurn(string rawDevice, int sessionsBefore, bool appended)
+    {
+        var after = MacGrowisofsDriver.QueryMediaState(rawDevice);
+        int sessionsAfter = after?.TrackStarts.Count ?? 0;
+        if (sessionsAfter <= sessionsBefore)
+            throw new InvalidOperationException("写后校验失败：光盘上没有新增会话，可能是介质或光驱异常。建议换一张盘重试。");
+        return after!.IsAppendable
+            ? $"校验通过：已写入第 {sessionsAfter} 个会话，光盘仍可追加。"
+            : $"校验通过：已写入第 {sessionsAfter} 个会话，但光盘已关闭（不可再追加）。";
     }
 
     /// <summary>把 hdiutil / drutil 的底层报错翻译成用户能理解的提示。</summary>

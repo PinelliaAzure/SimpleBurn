@@ -22,6 +22,11 @@
     <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
   </Style>
+  <Style Selector="TextBlock.cardtitle">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
   <Style Selector="TextBlock.caption">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
@@ -32,16 +37,16 @@
     <Setter Property="Background" Value="{DynamicResource CardBg}" />
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="16" />
-    <Setter Property="Padding" Value="16" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14" />
   </Style>
 
   <!-- 主按钮（蓝色胶囊） -->
   <Style Selector="Button.primary">
     <Setter Property="Background" Value="{DynamicResource Accent}" />
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
-    <Setter Property="CornerRadius" Value="10" />
-    <Setter Property="Padding" Value="24,10" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="22,9" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
@@ -62,8 +67,8 @@
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-    <Setter Property="CornerRadius" Value="10" />
-    <Setter Property="Padding" Value="18,9" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="16,8" />
   </Style>
   <Style Selector="Button.secondary:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource GhostHover}" />
@@ -106,7 +111,7 @@
   <!-- 徽标胶囊 -->
   <Style Selector="Border.badge">
     <Setter Property="Background" Value="{DynamicResource SecondaryTint}" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="CornerRadius" Value="6" />
     <Setter Property="Padding" Value="8,3" />
   </Style>
 
@@ -114,8 +119,8 @@
   <Style Selector="ComboBox">
     <Setter Property="Background" Value="{DynamicResource FieldBg}" />
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
-    <Setter Property="CornerRadius" Value="10" />
-    <Setter Property="MinHeight" Value="38" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="MinHeight" Value="36" />
   </Style>
   <Style Selector="ComboBox:pointerover /template/ Border#Background">
     <Setter Property="Background" Value="{DynamicResource DropZoneBg}" />
@@ -127,7 +132,7 @@
     <Setter Property="Background" Value="{DynamicResource DropZoneBg}" />
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}" />
     <Setter Property="BorderThickness" Value="1.5" />
-    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="CornerRadius" Value="12" />
   </Style>
   <Style Selector="Border.dropzone:pointerover">
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
@@ -137,7 +142,7 @@
   <!-- 文件行：悬停浮现删除钮 -->
   <Style Selector="Border.file-item">
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="CornerRadius" Value="6" />
     <Setter Property="Padding" Value="8,6" />
   </Style>
   <Style Selector="Border.file-item:pointerover">
