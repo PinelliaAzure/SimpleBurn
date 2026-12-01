@@ -410,6 +410,84 @@ public static class IsoSessionReader
         }
     }
 
+    /// <summary>
+    /// 经 DiscRecording 框架（osascript + AppleScriptObjC）读取已录制轨道的起始地址。
+    /// drutil 同款框架，不要求设备独占锁；返回（各会话起点列表, 最后已记录扇区号）。
+    /// </summary>
+    private static (List<int> starts, int lastExtent)? QueryTrackStartsViaDiscRecording()
+    {
+        const string script = """
+            use framework "Foundation"
+            use framework "DiscRecording"
+            set ca to current application
+            set devs to ca's DRDevice's devices()
+            if (count of devs) = 0 then return "NODEV"
+            set dev to item 1 of devs
+            set status to dev's status()
+            set media to (status's objectForKey:"DRDeviceMediaInfoKey")
+            if media is missing value then return "NOMEDIA"
+            set trackInfo to (media's objectForKey:"DRDeviceTrackInfoKey")
+            if trackInfo is missing value then return "NOTRACKS"
+            set out to {}
+            set maxEnd to 0
+            repeat with t in (trackInfo's allKeys())
+                set p to (trackInfo's objectForKey:t)
+                set isEmpty to ((p's objectForKey:"DRTrackIsEmptyKey") as integer)
+                if isEmpty = 0 then
+                    set s to ((p's objectForKey:"DRTrackStartAddressKey") as integer)
+                    set l to ((p's objectForKey:"DRTrackLengthKey") as integer)
+                    set e to s + l - 1
+                    if e > maxEnd then set maxEnd to e
+                    set end of out to s
+                end if
+            end repeat
+            return {out, maxEnd}
+            """;
+        string tmp = Path.Combine(Path.GetTempPath(), $"sb_tracks_{Guid.NewGuid():N}.applescript");
+        File.WriteAllText(tmp, script);
+        try
+        {
+            using var p = new Process
+            {
+                StartInfo = new ProcessStartInfo("/usr/bin/osascript", $"\"{tmp}\"")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                },
+            };
+            p.Start();
+            string stdout = p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            if (!p.WaitForExit(15000))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+                return null;
+            }
+            var tokens = stdout.Trim().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            // 输出形状：k 个已录制轨道起点 + 1 个 lastExtent。
+            if (tokens.Length < 2) return null;
+            if (!int.TryParse(tokens[^1], out int lastExtent) || lastExtent <= 0) return null;
+            var starts = new List<int>();
+            for (int i = 0; i < tokens.Length - 1; i++)
+            {
+                if (!int.TryParse(tokens[i], out int s)) return null;
+                if (s <= lastExtent && !starts.Contains(s)) starts.Add(s);
+            }
+            starts.Sort();
+            if (starts.Count == 0 || starts[0] != 0) return null; // 首会话必须从 0 开始
+            return (starts, lastExtent);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { /* 临时文件清理失败忽略 */ }
+        }
+    }
+
     private static void LogStage(string message)
     {
         try
@@ -436,27 +514,21 @@ public static class IsoSessionReader
             // 然后只读各会话的目录数据。既不卸载挂载（unmount 在慢光驱上会挂死），
             // 也不流式读 ~190MB 会话间隙（读未写区域可能把光驱卡死数分钟）。
             LogStage("start");
-            var state = MacGrowisofsDriver.QueryMediaState(raw);
-            LogStage($"mediainfo-done tracks={state?.TrackStarts.Count ?? -1} last={state?.LastRecordedExtent ?? -1}");
-            if (state is { TrackStarts.Count: > 0 })
+            // 轨道起点改走 DiscRecording 框架（经 osascript）：它像 drutil 一样不需要
+            // 设备独占锁——dvd+rw-mediainfo 的 O_EXLOCK 会与挂载/幽灵锁冲突（Resource busy）。
+            var toc = QueryTrackStartsViaDiscRecording();
+            LogStage($"toc-done starts={(toc is null ? -1 : toc.Value.starts.Count)} last={(toc is null ? -1 : toc.Value.lastExtent)}");
+            if (toc is { starts.Count: > 0 })
             {
-                var starts = state.TrackStarts
-                    .Where(s => s <= state.LastRecordedExtent)
-                    .Distinct()
-                    .OrderBy(s => s)
-                    .ToList();
-                if (starts.Count > 0)
-                {
-                    var sessions = ReadSessions(raw, starts, state.LastRecordedExtent);
-                    LogStage("read-done");
-                    Console.Out.WriteLine("SESSIONS:" + JsonSerializer.Serialize(sessions));
-                    return 0;
-                }
+                var sessions = ReadSessions(raw, toc.Value.starts, toc.Value.lastExtent);
+                LogStage("read-done");
+                Console.Out.WriteLine("SESSIONS:" + JsonSerializer.Serialize(sessions));
+                return 0;
             }
 
-            // 无兜底：mediainfo 拿不到轨道起点就放弃本轮（链式间隙扫描会卡死慢光驱，禁止在运行时使用）。
+            // 无兜底：拿不到轨道起点就放弃本轮（链式间隙扫描会卡死慢光驱，禁止在运行时使用）。
             LogStage("no-starts");
-            Console.Error.WriteLine("mediainfo 未返回可用轨道起点");
+            Console.Error.WriteLine("DiscRecording 未返回可用轨道起点");
             return 1;
         }
         catch (Exception ex)
