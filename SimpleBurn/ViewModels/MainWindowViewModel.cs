@@ -513,8 +513,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         foreach (var session in Sessions.OrderByDescending(x => x.Index))
         {
             var view = new SessionView { Session = session, IsExpanded = AllSessions.Count == 0 };
-            foreach (string rel in session.Files)
-                view.Files.Add(new SessionFileItem { Path = rel });
+            for (int i = 0; i < session.Files.Count; i++)
+            {
+                long size = i < session.FileSizes.Count ? session.FileSizes[i] : 0;
+                view.Files.Add(new SessionFileItem { Path = session.Files[i], SizeBytes = size });
+            }
             AllSessions.Add(view);
         }
         Raise(nameof(HasSessions));

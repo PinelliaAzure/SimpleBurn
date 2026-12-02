@@ -54,6 +54,7 @@ public static class IsoSessionReader
                 string label = string.Empty;
                 string recordedAt = string.Empty;
                 var files = new List<string>();
+                var sizes = new List<long>();
                 bool complete = false;
 
                 if (stream is not null)
@@ -72,7 +73,7 @@ public static class IsoSessionReader
                             // （mkisofs 直接生成）目录里是相对会话起点的 LBA，需要加偏移。
                             int baseOffset = volume.Value.RootLba < start ? start : 0;
                             WalkDirectory(stream, volume.Value.RootLba + baseOffset, volume.Value.RootSize,
-                                volume.Value.Joliet, baseOffset, files);
+                                volume.Value.Joliet, baseOffset, files, sizes);
                             complete = true;
                         }
                     }
@@ -90,6 +91,7 @@ public static class IsoSessionReader
                     VolumeLabel = label,
                     RecordedAt = recordedAt,
                     Files = files,
+                    FileSizes = sizes,
                     FileListComplete = complete
                 });
             }
@@ -418,7 +420,7 @@ public static class IsoSessionReader
     // ------------------------------------------------------------------
 
     private static void WalkDirectory(FileStream stream, int rootLba, int rootSize, bool joliet,
-        int baseOffset, List<string> files)
+        int baseOffset, List<string> files, List<long> sizes)
     {
         var queue = new Queue<(int Lba, int Size, string Rel, int Depth)>();
         queue.Enqueue((rootLba, Math.Max(rootSize, SectorSize), string.Empty, 0));
@@ -443,6 +445,7 @@ public static class IsoSessionReader
                 else
                 {
                     files.Add(childRel);
+                    sizes.Add(record.Size);
                     count++;
                 }
             }

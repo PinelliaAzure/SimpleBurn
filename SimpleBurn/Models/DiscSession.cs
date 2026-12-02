@@ -28,6 +28,9 @@ public sealed class DiscSession
     /// <summary>该会话内的文件相对路径（目录遍历有深度与条数上限）。</summary>
     public IReadOnlyList<string> Files { get; init; } = Array.Empty<string>();
 
+    /// <summary>与 Files 一一对应的文件字节数。</summary>
+    public IReadOnlyList<long> FileSizes { get; init; } = Array.Empty<long>();
+
     /// <summary>目录是否被完整读取（false = 只拿到了会话位置，没有文件清单）。</summary>
     public bool FileListComplete { get; init; }
 

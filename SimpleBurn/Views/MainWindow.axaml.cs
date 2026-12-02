@@ -135,9 +135,9 @@ public partial class MainWindow : Window
         if (Vm.AllSessions.FirstOrDefault() is { } recent) recent.SelectAll(true);
     }
 
-    private void OnEarlierSessionToggleClick(object? sender, RoutedEventArgs e)
+    private void OnSessionHeaderPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Button { Tag: SessionView view }) view.IsExpanded = !view.IsExpanded;
+        if (sender is Border { Tag: SessionView view }) view.IsExpanded = !view.IsExpanded;
     }
 
     private async void OnExportEarlierSessionClick(object? sender, RoutedEventArgs e)
