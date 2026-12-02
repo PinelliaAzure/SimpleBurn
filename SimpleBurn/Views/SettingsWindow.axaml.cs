@@ -18,6 +18,21 @@ public partial class SettingsWindow : Window
         InitializeComponent();
     }
 
+    private void ShowSection(string name)
+    {
+        if (AppearancePanel is null || DiagnosticsPanel is null || AboutPanel is null) return;
+        AppearancePanel.IsVisible = name == "appearance";
+        DiagnosticsPanel.IsVisible = name == "diagnostics";
+        AboutPanel.IsVisible = name == "about";
+        NavAppearance?.Classes.Set("active", name == "appearance");
+        NavDiagnostics?.Classes.Set("active", name == "diagnostics");
+        NavAbout?.Classes.Set("active", name == "about");
+    }
+
+    private void OnNavAppearanceClick(object? sender, RoutedEventArgs e) => ShowSection("appearance");
+    private void OnNavDiagnosticsClick(object? sender, RoutedEventArgs e) => ShowSection("diagnostics");
+    private void OnNavAboutClick(object? sender, RoutedEventArgs e) => ShowSection("about");
+
     private void OnThemeClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out int index)) return;

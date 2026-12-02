@@ -53,20 +53,23 @@
                                      TrackBrush="{DynamicResource CardBorder}" />
               <TextBlock Classes="caption" FontSize="10" Text="{Binding CapacityText}" Margin="0,5,0,0" />
               <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,8,0,8" />
-              <Grid ColumnDefinitions="*,*,*">
-                <StackPanel Grid.Column="0" Spacing="1">
-                  <TextBlock Classes="caption" FontSize="9.5" Text="会话" />
-                  <TextBlock FontSize="10.5" Foreground="{DynamicResource TextPrimary}" Text="{Binding SessionsInfoText}" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="1">
-                  <TextBlock Classes="caption" FontSize="9.5" Text="驱动器" />
-                  <TextBlock FontSize="10.5" Foreground="{DynamicResource TextPrimary}" Text="{Binding DriveSummaryText}" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="1">
-                  <TextBlock Classes="caption" FontSize="9.5" Text="上次写入" />
-                  <TextBlock FontSize="10.5" Foreground="{DynamicResource TextPrimary}" Text="{Binding LastWriteText}" />
-                </StackPanel>
-              </Grid>
+              <StackPanel Spacing="5">
+                <Grid ColumnDefinitions="Auto,*">
+                  <TextBlock Grid.Column="0" Classes="caption" FontSize="10" Text="会话" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                             Foreground="{DynamicResource TextPrimary}" Text="{Binding SessionsInfoText}" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*">
+                  <TextBlock Grid.Column="0" Classes="caption" FontSize="10" Text="驱动器" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                             Foreground="{DynamicResource TextPrimary}" Text="{Binding DriveSummaryText}" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*">
+                  <TextBlock Grid.Column="0" Classes="caption" FontSize="10" Text="上次写入" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                             Foreground="{DynamicResource TextPrimary}" Text="{Binding LastWriteText}" />
+                </Grid>
+              </StackPanel>
             </StackPanel>
           </Border>
 
