@@ -138,7 +138,7 @@
         </Grid>
 
         <!-- 右：两张白卡 -->
-        <Grid Grid.Column="2" RowDefinitions="Auto,12,*">
+        <Grid Grid.Column="2" RowDefinitions="Auto,12,*,12,Auto">
 
           <!-- 新增文件 -->
           <Border Grid.Row="0" Classes="card" Padding="14,12"
@@ -268,6 +268,37 @@
                 <TextBlock Classes="caption" Text="这张盘还没有会话，本次写入会是第 1 个" Margin="0,6,0,0" />
               </StackPanel>
             </Grid>
+          </Border>
+
+          <!-- 之前会话（历史会话，可展开、整会话导出） -->
+          <Border Grid.Row="4" Classes="card" Padding="14,10"
+                  IsVisible="{Binding HasEarlierSessions, Mode=OneWay}">
+            <StackPanel Spacing="8">
+              <Button Classes="ghost" Padding="0" MinHeight="0" Height="22"
+                      HorizontalAlignment="Left" HorizontalContentAlignment="Left"
+                      FontSize="12" FontWeight="SemiBold"
+                      Content="{Binding EarlierToggleText}" Click="OnToggleEarlierClick" />
+              <TextBlock Classes="caption" Text="{Binding EarlierSummaryText}"
+                         IsVisible="{Binding IsEarlierExpanded, Converter={StaticResource FalseConverter}}" />
+              <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"
+                            IsVisible="{Binding IsEarlierExpanded, Mode=OneWay}">
+                <ItemsControl ItemsSource="{Binding EarlierSessions}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:SessionView">
+                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
+                        <TextBlock Grid.Column="0" Classes="caption"
+                                   Text="{Binding Index, StringFormat='会话 {0}'}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Classes="caption" Margin="10,0"
+                                   Text="{Binding Summary}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="11"
+                                Content="导出" Tag="{Binding}" Click="OnExportEarlierSessionClick" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
           </Border>
         </Grid>
       </Grid>

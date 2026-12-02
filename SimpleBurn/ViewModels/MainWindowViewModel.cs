@@ -43,6 +43,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     /// <summary>「最近会话」卡片：光盘上最近一次会话里的文件。</summary>
     public ObservableCollection<DiskEntry> RecentEntries { get; } = new();
 
+    /// <summary>除最近会话之外的历史会话（会话面板，可展开、可整会话导出）。</summary>
+    public ObservableCollection<SessionView> EarlierSessions { get; } = new();
+
     private bool _diskIconView = true;
     /// <summary>盘上文件用图标视图（Finder 式）；false 为列表。</summary>
     public bool IsDiskIconView
@@ -505,6 +508,51 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         Raise(nameof(RecentSummaryText));
         Raise(nameof(RecentSelectedCount));
         Raise(nameof(RecentSelectedText));
+
+        EarlierSessions.Clear();
+        foreach (var session in Sessions.OrderByDescending(x => x.Index).Skip(1))
+        {
+            var view = new SessionView { Session = session };
+            foreach (string rel in session.Files)
+                view.Files.Add(new SessionFileItem { Path = rel });
+            EarlierSessions.Add(view);
+        }
+        Raise(nameof(HasEarlierSessions));
+        Raise(nameof(EarlierToggleText));
+        Raise(nameof(EarlierSummaryText));
+    }
+
+    public bool HasEarlierSessions => EarlierSessions.Count > 0;
+
+    public string EarlierToggleText => IsEarlierExpanded
+        ? $"之前会话 · {EarlierSessions.Count} 个（收起）"
+        : $"之前会话 · {EarlierSessions.Count} 个（展开）";
+
+    public string EarlierSummaryText =>
+        EarlierSessions.Count == 0 ? "没有更早的会话" : $"{EarlierSessions.Count} 个会话，共 {Sessions.Sum(x => x.Files.Count)} 个文件条目";
+
+    private bool _isEarlierExpanded;
+    public bool IsEarlierExpanded
+    {
+        get => _isEarlierExpanded;
+        set { _isEarlierExpanded = value; Raise(nameof(IsEarlierExpanded)); Raise(nameof(EarlierToggleText)); }
+    }
+
+    /// <summary>导出某个历史会话：勾选了文件就只导勾选的，否则整会话导出。</summary>
+    public async Task ExportEarlierAsync(SessionView view, string targetDir, CancellationToken ct = default)
+    {
+        var picked = view.Files.Where(f => f.IsSelected).Select(f => f.Path).ToList();
+        try
+        {
+            Log(picked.Count == 0 || picked.Count == view.Files.Count
+                ? $"开始导出会话 {view.Index}（{view.Files.Count} 个文件）→ {targetDir}"
+                : $"开始导出会话 {view.Index} 的 {picked.Count} 个文件 → {targetDir}");
+            await ExportSessionSelectedAsync(view.Session, picked, targetDir, ct);
+        }
+        catch (Exception ex)
+        {
+            Log($"导出失败：{ex.Message}");
+        }
     }
 
     /// <summary>导出「最近会话」：勾选了则只导勾选的，没勾选就整会话导出。</summary>

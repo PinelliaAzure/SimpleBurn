@@ -130,6 +130,17 @@ public partial class MainWindow : Window
         if (file is not null) Vm.RemoveFile(file);
     }
 
+    private void OnToggleEarlierClick(object? sender, RoutedEventArgs e)
+        => Vm.IsEarlierExpanded = !Vm.IsEarlierExpanded;
+
+    private async void OnExportEarlierSessionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: SessionView view }) return;
+        var picked = MacOpenPanel.PickFolder($"导出会话 {view.Index}（{view.VolumeLabel}）到文件夹", "导出");
+        if (picked.Count == 0) return;
+        await Vm.ExportEarlierAsync(view, picked[0]);
+    }
+
     private void OnNavBurnClick(object? sender, RoutedEventArgs e) => Vm.IsSettingsPage = false;
 
     private void OnNavSettingsClick(object? sender, RoutedEventArgs e) => Vm.IsSettingsPage = true;
