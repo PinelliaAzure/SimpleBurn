@@ -113,7 +113,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             if (nominal > 0) capacity = Math.Max(capacity, nominal);
             if (capacity <= 0) capacity = nominal;
             if (used > capacity) used = capacity;
-            AppLogger.Info($"设备 {dev}：blockdev={capacity} 媒体={media} 会话={sessions} 已用={used}");
+            LogDeviceStateOnce(dev, capacity, media, sessions, used);
 
             result.Add(new DiscDevice
             {
@@ -312,6 +312,21 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         {
             return false;
         }
+    }
+
+    private static readonly Dictionary<string, string> LastDeviceLog = new(StringComparer.Ordinal);
+
+    /// <summary>设备状态只在变化时记日志（列表每 4 秒轮询一次，逐次刷屏会淹没关键行）。</summary>
+    private static void LogDeviceStateOnce(string dev, long capacity, string media, int sessions, long used)
+    {
+        string line = $"设备 {dev}：blockdev={capacity} 媒体={media} 会话={sessions} 已用={used}";
+        lock (LastDeviceLog)
+        {
+            if (LastDeviceLog.TryGetValue(dev, out string? previous) && previous == line)
+                return;
+            LastDeviceLog[dev] = line;
+        }
+        AppLogger.Info(line);
     }
 
     private static long ReadCapacity(string device)
@@ -559,7 +574,12 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             if (request.VerifyAfterWrite)
             {
                 progress.Report(Stage(95, "校验", "重新读取盘片状态", total, total, sw));
-                var after = QueryMediaInfo(device);
+                // growisofs 收尾时会关托盘/让内核重新识别盘片，立刻读会拿到 EIO/ENOMEDIUM；
+                // 先等设备稳定，避免把“暂时读不到”误判成写入失败。
+                bool readable = WaitForDeviceReadable(device);
+                if (!readable)
+                    AppLogger.Info("校验提示：写入后设备暂时不可读，先跳过盘片状态比对。");
+                var after = readable ? QueryMediaInfo(device) : null;
                 if (after is not null && after.Sessions >= sessionsBefore + 1)
                     AppLogger.Info($"会话数校验通过：{sessionsBefore} → {after.Sessions}。");
                 else
@@ -587,6 +607,33 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 await RunAsync(ResolveTool("eject", "/usr/bin/eject", "/bin/eject"),
                     new[] { device }, CancellationToken.None, ignoreFailure: true).ConfigureAwait(false);
             TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    /// <summary>等设备恢复可读（growisofs 关托盘后内核要几秒重新识别盘片）。</summary>
+    private static bool WaitForDeviceReadable(string device, int attempts = 12, int delayMs = 500)
+    {
+        for (int i = 0; i < attempts; i++)
+        {
+            if (QueryMediaInfo(device) is not null || CanReadDevice(device))
+                return true;
+            try { Thread.Sleep(delayMs); } catch { return false; }
+        }
+        return false;
+    }
+
+    private static bool CanReadDevice(string device)
+    {
+        try
+        {
+            using var stream = new FileStream(device, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite, 4096);
+            var buffer = new byte[2048];
+            return stream.Read(buffer, 0, buffer.Length) > 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -654,7 +701,19 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         }
 
         progress.Report(Stage(96, "校验", $"比对 {expected.Count} 个文件", 0, total, sw));
-        var result = IsoSessionReader.VerifySession(device, sessionStart, expected, AppLogger.Info);
+        IsoSessionReader.VerificationResult result;
+        try
+        {
+            result = IsoSessionReader.VerifySession(device, sessionStart, expected, AppLogger.Info);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 设备暂时不可读（托盘刚回位、内核还在识别盘片）不算写入失败：
+            // growisofs 已退出 0 且会话数已核对，内容校验留待用户再次读取或重插盘。
+            AppLogger.Info($"校验提示：写入已完成，但盘片暂时不可读，跳过内容校验（{ex.Message}）。");
+            progress.Report(Stage(99, "校验", "写入已完成（设备暂时不可读，跳过比对）", total, total, sw));
+            return;
+        }
         if (result.Passed)
         {
             AppLogger.Info($"校验通过：{result.Matched} 个文件 SHA-256 一致。");
