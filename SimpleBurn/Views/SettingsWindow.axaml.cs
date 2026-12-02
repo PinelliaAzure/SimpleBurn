@@ -89,10 +89,22 @@ public partial class SettingsWindow : Window
 
     private void OnThemeClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out int index)) return;
+        if (sender is not Button button) return;
+        int index = button.Tag switch
+        {
+            int i => i,
+            string s when int.TryParse(s, out var parsed) => parsed,
+            _ => -1
+        };
+        if (index < 0 || index >= ThemeService.Count) return;
+        AppLogger.Info($"外观切换：index={index}");
         if (Owner is Window owner) ThemeService.Apply(owner, index);
         ThemeService.Apply(this, index);
-        if (Vm is not null) { Vm.SelectedTheme = index; Vm.Log($"外观已切换：{new[] { "素白", "曜石", "极光", "星云" }[index]}"); }
+        if (Vm is not null)
+        {
+            Vm.SelectedTheme = index;
+            Vm.Log($"外观已切换：{ThemeService.NameOf(index)}");
+        }
     }
 
     private async void OnDoctorClick(object? sender, RoutedEventArgs e) => await RunDiagnosticsAsync();

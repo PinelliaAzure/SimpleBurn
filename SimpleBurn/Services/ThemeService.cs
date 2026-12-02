@@ -50,9 +50,9 @@ public static class ThemeService
             "#D8F6F9", "#7FB6C2", "#3ED2C9", "#2AA9A2", "#04252E",
             "#0E4152", "#1A4E5C", "#0D3B4A", "#062A3A", "#0A3342", "#3ED2C9"),
         new("炫彩", "彩虹渐变 · 毛玻璃", true,
-            "#FF3D9A", "#17CBE0", "#521C0C34", "#80FFFFFF", "#24FFFFFF",
+            "#D45C9C", "#3FA6C4", "#521C0C34", "#80FFFFFF", "#24FFFFFF",
             "#FFFFFF", "#C0FFFFFF", "#FFE45C", "#F2C534", "#2A0A46",
-            "#2E1550", "#452066", "#3A1B5C", "#B0247F", "#7B4BFF", "#FF8AD8"),
+            "#2E1550", "#452066", "#3A1B5C", "#B0247F", "#7D5BD1", "#FF8AD8"),
         new("素笺", "纸感 · 细线 · 橄榄绿", false,
             "#F5F2EA", null, "#FFFDF8", "#DCD5C4", "#F0EBDD",
             "#33301F", "#8A826B", "#5B7042", "#465831", "#FFFFFF",
@@ -62,6 +62,8 @@ public static class ThemeService
             "#F4EAD0", "#9C8A5E", "#D4AF37", "#B8901F", "#1A1305",
             "#1C1810", "#2A2314", "#171309", "#0A0A0B", "#14110C", "#F3D77B"),
     };
+
+    public static int Count => Palettes.Count;
 
     public static string NameOf(int index) => Palettes[Math.Clamp(index, 0, Palettes.Count - 1)].Name;
 
