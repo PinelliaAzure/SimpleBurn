@@ -101,6 +101,15 @@ public static class IsoSessionReader
         {
             stream?.Dispose();
         }
+
+        // dvd+rw-mediainfo 有时会把介质末尾的"下一可写位置"当成一条额外轨道（没有卷、没有文件、
+        // 体积按整盘算）。它会让界面多出「会话 N · 0 个文件 · 3.4 GB」这种幽灵条目，去掉。
+        if (sessions.Count > 0)
+        {
+            var last = sessions[^1];
+            if (last.VolumeLabel.Length == 0 && last.Files.Count == 0)
+                sessions.RemoveAt(sessions.Count - 1);
+        }
         return sessions;
     }
 

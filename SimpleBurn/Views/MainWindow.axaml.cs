@@ -11,6 +11,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SimpleBurn.Infrastructure;
@@ -32,6 +33,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = new MainWindowViewModel();
+
+        // Linux 走 CPU 软件光栅时默认只有灰度抗锯齿，字看着发糊：打开子像素抗锯齿。
+        // （Avalonia 12 里该属性只能通过 TextOptions.SetTextRenderingMode 设置，没有可绑定的 DP 字段。）
+        if (OperatingSystem.IsLinux())
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
 
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
