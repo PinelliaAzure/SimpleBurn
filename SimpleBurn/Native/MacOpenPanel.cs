@@ -40,6 +40,34 @@ internal static class MacOpenPanel
         }
     }
 
+    /// <summary>弹出系统「选择文件夹」面板，返回选中目录的绝对路径（取消时为空列表）。</summary>
+    public static List<string> PickFolder(string title, string prompt)
+    {
+        var result = new List<string>();
+        try
+        {
+            IntPtr panel = M0(Cls("NSOpenPanel"), Sel("openPanel"));
+            M1B(panel, Sel("setCanChooseFiles:"), 0);
+            M1B(panel, Sel("setCanChooseDirectories:"), 1);
+            M1B(panel, Sel("setAllowsMultipleSelection:"), 0);
+            M1B(panel, Sel("setCanCreateDirectories:"), 1);
+            M1(panel, Sel("setTitle:"), Str(title));
+            M1(panel, Sel("setPrompt:"), Str(prompt));
+
+            M1B(M0(Cls("NSApplication"), Sel("sharedApplication")), Sel("activateIgnoringOtherApps:"), 1);
+
+            if (MN(panel, Sel("runModal")) != 1) return result;
+            IntPtr url = M1I(M0(panel, Sel("URLs")), Sel("objectAtIndex:"), 0);
+            string? path = Marshal.PtrToStringUTF8(M0(M0(url, Sel("path")), Sel("UTF8String")));
+            if (!string.IsNullOrEmpty(path)) result.Add(path);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"原生文件夹面板失败：{ex.Message}");
+        }
+        return result;
+    }
+
     /// <summary>弹出系统选择面板，返回选中的绝对路径（用户取消时为空列表）。必须在主线程调用。</summary>
     public static List<string> Pick(string title, string prompt)
     {

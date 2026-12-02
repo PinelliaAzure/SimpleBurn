@@ -68,7 +68,11 @@ public static class IsoSessionReader
                             // 会话间隙（~190MB）不属于任何会话：优先用卷自报的空间大小当会话体积。
                             if (volume.Value.SpaceSize > 0)
                                 sizeBytes = (long)volume.Value.SpaceSize * SectorSize;
-                            WalkDirectory(stream, volume.Value.RootLba, volume.Value.RootSize, volume.Value.Joliet, files);
+                            // 合并写入的镜像（mkisofs -M -C）目录里是绝对 LBA；独立会话镜像
+                            // （mkisofs 直接生成）目录里是相对会话起点的 LBA，需要加偏移。
+                            int baseOffset = volume.Value.RootLba < start ? start : 0;
+                            WalkDirectory(stream, volume.Value.RootLba + baseOffset, volume.Value.RootSize,
+                                volume.Value.Joliet, baseOffset, files);
                             complete = true;
                         }
                     }
@@ -95,6 +99,106 @@ public static class IsoSessionReader
             stream?.Dispose();
         }
         return sessions;
+    }
+
+    // ------------------------------------------------------------------
+    // 会话内容导出（macOS 只挂第一会话，其余会话只能靠这里读出来）
+    // ------------------------------------------------------------------
+
+    /// <summary>把一个会话的完整文件树导出到 targetDir（还原目录结构），返回写入文件数。</summary>
+    public static int ExportVolume(string rawDevice, int sessionStart, string targetDir,
+        IReadOnlyCollection<string>? only = null, Action<string>? log = null)
+    {
+        using var stream = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+            256 * 1024, FileOptions.None);
+        var volume = ReadVolume(stream, sessionStart)
+                     ?? throw new InvalidOperationException("无法识别这个会话的卷结构（可能是空白或已损坏）。");
+        return ExportWalk(stream, sessionStart, volume, targetDir, only, log);
+    }
+
+    private static int ExportWalk(FileStream stream, int sessionStart, VolumeInfo volume, string targetDir,
+        IReadOnlyCollection<string>? only, Action<string>? log)
+    {
+        // 独立会话镜像内 LBA 相对会话起点；合并会话镜像内为绝对 LBA（见 WalkDirectory 注释）。
+        int baseOffset = volume.RootLba < sessionStart ? sessionStart : 0;
+        var queue = new Queue<(int Lba, int Size, string Rel)>();
+        queue.Enqueue((volume.RootLba + baseOffset, Math.Max(volume.RootSize, SectorSize), string.Empty));
+        int written = 0;
+
+        while (queue.Count > 0 && written < MaxFiles)
+        {
+            var (lba, size, rel) = queue.Dequeue();
+            int sectorCount = Math.Clamp((size + SectorSize - 1) / SectorSize, 1, MaxDirectoryBytes / SectorSize);
+            byte[] data;
+            try { data = ReadSectors(stream, lba, sectorCount); }
+            catch { continue; }
+
+            foreach (var record in ParseDirectory(data, volume.Joliet))
+            {
+                if (written >= MaxFiles) break;
+                string name = Sanitize(record.Name);
+                if (name.Length == 0) continue;
+                string childRel = rel.Length == 0 ? name : rel + "/" + name;
+                string target = Path.Combine(targetDir, childRel);
+
+                if (record.IsDirectory)
+                {
+                    if (only is not null && !only.Any(p => p == childRel || p.StartsWith(childRel + "/", StringComparison.Ordinal)))
+                        continue;
+                    Directory.CreateDirectory(target);
+                    queue.Enqueue((record.Lba + baseOffset, Math.Max(record.Size, SectorSize), childRel));
+                }
+                else
+                {
+                    if (only is not null && !only.Contains(childRel)) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    try
+                    {
+                        CopyFileRange(stream, record.Lba + baseOffset, record.Size, target);
+                        written++;
+                        log?.Invoke(childRel);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        log?.Invoke($"{childRel}（读取失败，跳过：{ex.Message}）");
+                    }
+                }
+            }
+        }
+        return written;
+    }
+
+    private static void CopyFileRange(FileStream src, int startLba, long size, string dest)
+    {
+        src.Seek((long)startLba * SectorSize, SeekOrigin.Begin);
+        using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        byte[] buffer = new byte[1 << 20];
+        long remaining = size;
+        while (remaining > 0)
+        {
+            int want = (int)Math.Min(buffer.Length, remaining);
+            int read;
+            try
+            {
+                read = src.Read(buffer, 0, want);
+            }
+            catch (IOException) when (dst.Length > 0)
+            {
+                // 会话尾部可能落在未写入区域（光驱对越界读返回 EIO/EINVAL）：
+                // 已经拿到的部分照常保留，不再当作整个文件失败。
+                break;
+            }
+            if (read <= 0) break;
+            dst.Write(buffer, 0, read);
+            remaining -= read;
+        }
+    }
+
+    private static string Sanitize(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var chars = name.Select(c => c is '/' or ':' || c == '\\' || c == (char)0 ? '_' : c).ToArray();
+        return new string(chars).Trim().Trim('.');
     }
 
     // ------------------------------------------------------------------
@@ -313,7 +417,8 @@ public static class IsoSessionReader
     // 目录树遍历
     // ------------------------------------------------------------------
 
-    private static void WalkDirectory(FileStream stream, int rootLba, int rootSize, bool joliet, List<string> files)
+    private static void WalkDirectory(FileStream stream, int rootLba, int rootSize, bool joliet,
+        int baseOffset, List<string> files)
     {
         var queue = new Queue<(int Lba, int Size, string Rel, int Depth)>();
         queue.Enqueue((rootLba, Math.Max(rootSize, SectorSize), string.Empty, 0));
@@ -333,7 +438,7 @@ public static class IsoSessionReader
                 string childRel = rel.Length == 0 ? record.Name : rel + "/" + record.Name;
                 if (record.IsDirectory)
                 {
-                    if (depth + 1 < MaxDepth) queue.Enqueue((record.Lba, record.Size, childRel, depth + 1));
+                    if (depth + 1 < MaxDepth) queue.Enqueue((record.Lba + baseOffset, record.Size, childRel, depth + 1));
                 }
                 else
                 {

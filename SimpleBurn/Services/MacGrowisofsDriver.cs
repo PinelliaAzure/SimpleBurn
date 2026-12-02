@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -65,7 +66,8 @@ internal static class MacGrowisofsDriver
         string MountedMedia,
         int NextWritableAddress,
         int LastRecordedExtent,
-        IReadOnlyList<int> TrackStarts)
+        IReadOnlyList<int> TrackStarts,
+        int CapacityBlocks = 0)
     {
         public bool HasData => LastRecordedExtent > 0 && TrackStarts.Count > 0;
 
@@ -75,19 +77,31 @@ internal static class MacGrowisofsDriver
             || DiscStatus.Equals("blank", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static MediaState ParseMediaState(string text)
+    internal static MediaState? ParseMediaState(string text)
     {
-        string status = Regex.Match(text, @"Disc status:\s*(\S+)", RegexOptions.IgnoreCase).Groups[1].Value;
+        // mediainfo 打不开设备时只输出错误行（unable to open），没有 Disc status——
+        // 此时必须返回 null，不能让「未知」被当成「空白盘」。
+        var statusMatch = Regex.Match(text, @"Disc status:\s*(\S+)", RegexOptions.IgnoreCase);
+        if (!statusMatch.Success) return null;
+        string status = statusMatch.Groups[1].Value;
         string media = Regex.Match(text, @"Mounted Media:\s*(.+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
         int nwa = ParseInt(text, @"Next Writable Address:\s*(\d+)");
         int lre = ParseInt(text, @"Last Recorded Extent:\s*(\d+)");
 
         var tracks = new List<int>();
-        foreach (Match m in Regex.Matches(text, @"Track #\d+:\s*(\d+)"))
+        foreach (Match m in Regex.Matches(text, @"Track Start Address:\s*(\d+)\*2KB"))
         {
             if (int.TryParse(m.Groups[1].Value, out int start)) tracks.Add(start);
         }
-        return new MediaState(status.Trim(), media, nwa, lre, tracks);
+        if (tracks.Count == 0)
+        {
+            foreach (Match m in Regex.Matches(text, @"Track #\d+:\s*(\d+)"))
+            {
+                if (int.TryParse(m.Groups[1].Value, out int start)) tracks.Add(start);
+            }
+        }
+        int capacity = ParseInt(text, @"READ CAPACITY:\s*(\d+)");
+        return new MediaState(status.Trim(), media, nwa, lre, tracks, capacity);
     }
 
     /// <summary>读取 drive 当前媒体状态（需要设备未被 DA 独占；失败返回 null）。</summary>
@@ -183,19 +197,24 @@ internal static class MacGrowisofsDriver
     }
 
     /// <summary>growisofs 的输出文件：调用传入的 mkisofs，但把 `-M -`（stdin）转成临时文件。</summary>
-    internal static string BuildMkisofsWrapperScript(string realMkisofsPath)
+    internal static string BuildMkisofsWrapperScript(string realMkisofsPath, string rawDevice = "")
     {
         string quoted = realMkisofsPath.Replace("'", "'\\''");
+        string block = System.Text.RegularExpressions.Regex.Match(rawDevice, @"r?(disk\d+)").Groups[1].Value;
         return "#!/bin/bash\n" +
                "# growisofs 追加会话时用 \"-M -\" 从 stdin 传上一会话镜像；cdrtools 的 mkisofs\n" +
                "# 不支持 stdin，这里转存为临时文件再交给真正的 mkisofs。\n" +
                "args=()\n" +
+               "tmp=\"\"\n" +
                "while [ $# -gt 0 ]; do\n" +
                "  case \"$1\" in\n" +
                "    -M|-dev)\n" +
                "      if [ \"$2\" = \"-\" ]; then\n" +
                "        tmp=$(mktemp \"${TMPDIR:-/tmp}/simpleburn-prev.XXXXXX\")\n" +
+               "        echo \"[SIMPLEBURN] 正在把上一会话读回本地：这一步要读整盘旧内容（这台 USB 光驱约 1 MB/s，可能需要几分钟），读完后才开始写新数据。\" >&2\n" +
                "        cat > \"$tmp\"\n" +
+               "        echo \"[SIMPLEBURN] 上一会话已读回，开始生成合并镜像。\" >&2\n" +
+               (string.IsNullOrEmpty(block) ? "" : "        diskutil unmountDisk /dev/" + block + " >/dev/null 2>&1 || true\n") +
                "        args+=(\"$1\" \"$tmp\")\n" +
                "        shift 2\n" +
                "      else\n" +
@@ -205,7 +224,10 @@ internal static class MacGrowisofsDriver
                "    *) args+=(\"$1\"); shift ;;\n" +
                "  esac\n" +
                "done\n" +
-               "exec '" + quoted + "' \"${args[@]}\"\n";
+               "'" + quoted + "' \"${args[@]}\"\n" +
+               "status=$?\n" +
+               "[ -n \"$tmp\" ] && rm -f \"$tmp\"\n" +
+               "exit $status\n";
     }
 
     /// <summary>drutil list 输出里找第一个可刻录驱动器编号；找不到返回 "1"（drutil 默认）。</summary>
@@ -239,6 +261,159 @@ internal static class MacGrowisofsDriver
             progress, logLine, overall, ct);
     }
 
+    /// <summary>独立会话：先用 mkisofs 生成只含本次文件的镜像（不合并旧会话）。</summary>
+    internal static async Task BuildIsoAsync(
+        string staging, string volumeLabel, string isoPath,
+        Action<string> logLine, CancellationToken ct)
+    {
+        string mkisofs = ResolveTool(MkisofsTool);
+        var psi = new ProcessStartInfo(mkisofs)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (string a in new[]
+                 {
+                     "-R", "-J", "-V", volumeLabel, "-input-charset", "utf-8",
+                     "-o", isoPath, staging
+                 })
+            psi.ArgumentList.Add(a);
+
+        logLine("生成镜像：把本次文件打包成独立会话（不读取盘上旧内容）。");
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 mkisofs。");
+        using var killReg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { /* ignore */ } });
+        var outTask = p.StandardOutput.ReadToEndAsync(ct);
+        string err = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+        string stdout = await outTask.ConfigureAwait(false);
+        await p.WaitForExitAsync(ct).ConfigureAwait(false);
+        if (p.ExitCode != 0)
+        {
+            string detail = string.IsNullOrWhiteSpace(err) ? stdout : err;
+            if (detail.Length > 600) detail = detail[^600..];
+            throw new InvalidOperationException($"生成镜像失败（mkisofs 退出码 {p.ExitCode}）：{detail.Trim()}");
+        }
+        long size = 0;
+        try { size = new FileInfo(isoPath).Length; } catch { /* ignore */ }
+        logLine($"镜像已生成：{size / 1024 / 1024} MB。");
+    }
+
+    /// <summary>把现成镜像追加为新会话（growisofs -M dev=image，不合并旧会话）。</summary>
+    internal static Task BurnPrebuiltAppendAsync(
+        string rawDevice, string isoPath, string cparm, int speed,
+        IProgress<WriteProgress>? progress, Action<string> logLine,
+        Stopwatch overall, CancellationToken ct)
+    {
+        isoPath = Canonicalize(isoPath);
+        long imageBytes = 0;
+        try { imageBytes = new FileInfo(isoPath).Length; } catch { /* ignore */ }
+        return RunGrowisofsAsync(rawDevice, BuildAppendImageArguments(rawDevice, isoPath, cparm, speed),
+            imageBytes, "独立会话", progress, logLine, overall, ct);
+    }
+
+    private static IReadOnlyList<string> BuildAppendImageArguments(string rawDevice, string isoPath, string cparm, int speed)
+    {
+        // growisofs 对现成镜像要求 -C 必须出现在 -M 之前，且第二项要与设备报告的
+        // 下一可写地址一致（否则报 "-C argument is insane/undefined"）。
+        var args = new List<string> { "-C", cparm, "-M", $"{rawDevice}={isoPath}" };
+        if (speed > 0) { args.Add("-speed"); args.Add(speed.ToString()); }
+        return args;
+    }
+
+    /// <summary>
+    /// 为「预生成镜像」找到 growisofs 认可的 -C 参数：把介质上各轨道起点与 READ CAPACITY
+    /// 作为候选，用 -dry-run 逐个验证（不写盘，很快），第一个通过的就是下一会话地址。
+    /// </summary>
+    public static async Task<string?> ResolveAppendAddressAsync(
+        string rawDevice, string isoPath, Action<string> logLine, CancellationToken ct)
+    {
+        isoPath = Canonicalize(isoPath);
+        MediaState? state = QueryMediaState(rawDevice);
+        if (state is null || state.TrackStarts.Count == 0)
+        {
+            logLine("无法读取介质轨道信息（设备可能仍被挂载），回退到合并模式。");
+            return null;
+        }
+
+        var candidates = new List<int>();
+        // Next Writable Address 是首选（invisible 轨道的起点就是它）；其次各轨道起点；最后容量。
+        if (state.NextWritableAddress > 0) candidates.Add(state.NextWritableAddress);
+        foreach (int start in state.TrackStarts.OrderByDescending(t => t))
+            if (!candidates.Contains(start)) candidates.Add(start);
+        if (state.CapacityBlocks > 0 && !candidates.Contains(state.CapacityBlocks))
+            candidates.Add(state.CapacityBlocks);
+
+        string exe = ResolveTool(GrowisofsTool);
+        // mediainfo 刚打开过设备，稍等系统释放句柄，否则 growisofs 立刻打开会拿到 ENOENT。
+        await Task.Delay(3000, ct).ConfigureAwait(false);
+        foreach (int next in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            string cparm = $"{state.TrackStarts[0]},{next}";
+            try
+            {
+                var psi = new ProcessStartInfo(exe)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add("-dry-run");
+                psi.ArgumentList.Add("-C");
+                psi.ArgumentList.Add(cparm);
+                psi.ArgumentList.Add("-M");
+                psi.ArgumentList.Add($"{rawDevice}={isoPath}");
+                using var p = Process.Start(psi);
+                if (p is null) continue;
+                Task<string> outTask = p.StandardOutput.ReadToEndAsync(ct);
+                Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
+                await p.WaitForExitAsync(ct).ConfigureAwait(false);
+                _ = await outTask.ConfigureAwait(false);
+                string err = await errTask.ConfigureAwait(false);
+                string reason = err.Contains("insane", StringComparison.OrdinalIgnoreCase) ? "（insane）"
+                    : err.Contains("undefined", StringComparison.OrdinalIgnoreCase) ? "（undefined）"
+                    : string.IsNullOrWhiteSpace(err) ? "" : $"（{err.Trim().Split('\n')[0]}）";
+                logLine($"试位置 -C {cparm} → 退出码 {p.ExitCode}{reason}");
+                if (p.ExitCode == 0 && !err.Contains("insane", StringComparison.OrdinalIgnoreCase)
+                                   && !err.Contains("undefined", StringComparison.OrdinalIgnoreCase))
+                {
+                    logLine($"已确定下一会话地址：{next}（-C {cparm}）");
+                    return cparm;
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { /* 换下一个候选 */ }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// growisofs 对 /var/... 这类符号链接路径会报 ENOENT（/var → /private/var），
+    /// 写盘前统一换成 realpath 展开后的绝对路径。
+    /// </summary>
+    private static string Canonicalize(string path)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("/bin/realpath", path)
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = Process.Start(psi);
+            string? resolved = p?.StandardOutput.ReadLine()?.Trim();
+            if (p is not null) p.WaitForExit(3000);
+            return string.IsNullOrWhiteSpace(resolved) ? path : resolved;
+        }
+        catch
+        {
+            return path;
+        }
+    }
+
     /// <summary>直接烧录现成 ISO 镜像（growisofs -Z dev=image），同样保持光盘可追加。</summary>
     internal static Task BurnImageAsync(
         string rawDevice, string isoPath, int speed,
@@ -255,7 +430,7 @@ internal static class MacGrowisofsDriver
     private static async Task RunGrowisofsAsync(
         string rawDevice, IReadOnlyList<string> args, long bytes, string what,
         IProgress<WriteProgress>? progress, Action<string> logLine,
-        Stopwatch overall, CancellationToken ct)
+        Stopwatch overall, CancellationToken ct, bool fromImage = false)
     {
         string growisofs = ResolveTool(GrowisofsTool);
         string mkisofs = ResolveTool(MkisofsTool);
@@ -263,6 +438,15 @@ internal static class MacGrowisofsDriver
         Directory.CreateDirectory(wrapperDir);
         string wrapper = Path.Combine(wrapperDir, "mkisofs");
         File.WriteAllText(wrapper, BuildMkisofsWrapperScript(mkisofs));
+        // growisofs 会 exec 这个脚本：必须可执行（App 以普通用户启动时默认 0644 → Permission denied）。
+        try
+        {
+            File.SetUnixFileMode(wrapper,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        catch { /* 非 Unix 平台忽略 */ }
         try
         {
             var psi = new ProcessStartInfo(growisofs)
@@ -277,42 +461,111 @@ internal static class MacGrowisofsDriver
 
             logLine($"开始写入{what}（growisofs {rawDevice}，光盘保持可追加）。");
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 growisofs。");
-            var errTask = p.StandardError.ReadToEndAsync(ct);
+            var outTask = p.StandardOutput.ReadToEndAsync(ct);
+            using var killReg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { /* ignore */ } });
 
-            // growisofs 不输出百分比，按数据体积估算时间（4x ≈ 5.5MB/s）。
+            // growisofs 的实际进度打在 stderr：`builtin_dd: 1234*2KiB (3.1%) @ 4.1x ...`。
+            // 之前只按时间估算，追加会话要先读回整盘旧会话，估算对不上 → 看上去"卡在 40%"。
             double estimatedSeconds = Math.Max(5, bytes / (1024.0 * 1024.0) / 5.5);
-            var sw = Stopwatch.StartNew();
-            string? line;
+            var progressRx = new System.Text.RegularExpressions.Regex(@"(\d+)\*2KiB");
+            var percentRx = new System.Text.RegularExpressions.Regex(@"\((\d+(?:\.\d+)?)%\)");
+            string stageText = "准备刻录";
+            string waitingDetail = fromImage
+                ? "生成镜像并准备写入（不读取盘上旧会话）"
+                : "读取盘上已有会话并生成镜像";
             string lastLine = string.Empty;
-            while ((line = await p.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
+            long lastBlocks = -1;
+            int lastPct = 45;
+            int lastLogged = 45;
+
+            var errAll = new System.Text.StringBuilder();
+            string? errLine;
+            while ((errLine = await p.StandardError.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
             {
-                line = line.Trim();
-                if (line.Length > 0)
+                string line = errLine.Trim();
+                if (line.Length == 0) continue;
+                lastLine = line;
+                if (errAll.Length < 8000) errAll.AppendLine(line);
+                if (line.Contains("[SIMPLEBURN]")) logLine(line.Replace("[SIMPLEBURN] ", ""));
+                var pm = percentRx.Match(line);
+                var bm = progressRx.Match(line);
+                if (pm.Success && double.TryParse(pm.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out double pct))
                 {
-                    logLine("growisofs: " + line);
-                    lastLine = line;
+                    stageText = "刻录光盘";
+                    int mapped = 45 + (int)Math.Clamp(50 * pct / 100, 0, 50);
+                    if (mapped >= lastPct)
+                    {
+                        lastPct = mapped;
+                        progress?.Report(new WriteProgress
+                        {
+                            Percent = Math.Min(97, mapped),
+                            Stage = stageText,
+                            Detail = $"正在写入数据（{pct:0.0}%）",
+                            BytesWritten = bytes,
+                            TotalBytes = bytes,
+                            Elapsed = overall.Elapsed,
+                            Remaining = TimeSpan.Zero,
+                        });
+                    }
                 }
-                double fraction = Math.Clamp(sw.Elapsed.TotalSeconds / estimatedSeconds, 0, 1);
-                int pct = 40 + (int)(55 * fraction);
-                progress?.Report(new WriteProgress
+                else if (bm.Success)
                 {
-                    Percent = Math.Min(97, pct),
-                    Stage = "刻录光盘",
-                    Detail = "正在刻录（" + Math.Min(100, (int)(fraction * 100)) + "%）",
-                    BytesWritten = bytes,
-                    TotalBytes = bytes,
-                    Elapsed = overall.Elapsed,
-                    Remaining = TimeSpan.FromSeconds(Math.Max(0, estimatedSeconds - sw.Elapsed.TotalSeconds))
-                });
+                    stageText = "刻录光盘";
+                    long blocks = long.Parse(bm.Groups[1].Value);
+                    if (blocks != lastBlocks)
+                    {
+                        lastBlocks = blocks;
+                        progress?.Report(new WriteProgress
+                        {
+                            Percent = lastPct,
+                            Stage = stageText,
+                            Detail = $"已写入 {blocks * 2} KB",
+                            BytesWritten = bytes,
+                            TotalBytes = bytes,
+                            Elapsed = overall.Elapsed,
+                            Remaining = TimeSpan.Zero,
+                        });
+                    }
+                }
+                else if (stageText == "准备刻录")
+                {
+                    // 还没进入 builtin_dd：正在读回旧会话、生成新会话镜像（追加会话的固有开销）。
+                    progress?.Report(new WriteProgress
+                    {
+                        Percent = 45,
+                        Stage = "准备刻录",
+                        Detail = waitingDetail,
+                        BytesWritten = 0,
+                        TotalBytes = bytes,
+                        Elapsed = overall.Elapsed,
+                        Remaining = TimeSpan.FromSeconds(Math.Max(0, estimatedSeconds - overall.Elapsed.TotalSeconds)),
+                    });
+                }
+
+                // 进度行不逐条写日志，只保留关键行，避免日志爆炸。
+                if (!bm.Success && !pm.Success)
+                    logLine("growisofs: " + line);
+
+                if (lastPct / 10 != lastLogged / 10)
+                {
+                    lastLogged = lastPct;
+                    logLine($"刻录进行中：{lastPct}%");
+                }
             }
-            string err = await errTask.ConfigureAwait(false);
+            logLine("growisofs: " + (lastLine.Length > 0 ? lastLine : "（无输出）"));
+            string errText = errAll.ToString();
+            string stdout = await outTask.ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(stdout)) logLine("growisofs: " + stdout.Trim());
             await p.WaitForExitAsync(ct).ConfigureAwait(false);
             logLine($"growisofs 退出码 {p.ExitCode}。");
             if (p.ExitCode != 0)
             {
-                string detail = string.IsNullOrWhiteSpace(err) ? lastLine : err.Trim();
-                if (detail.Length > 600) detail = detail[^600..];
-                throw new InvalidOperationException($"刻录失败（growisofs 退出码 {p.ExitCode}）：{detail}");
+                string probe = ProbeDevice(rawDevice);
+                logLine("设备诊断：" + probe);
+                string detail = string.IsNullOrWhiteSpace(errText) ? lastLine : errText.Trim();
+                if (detail.Length > 1500) detail = detail[^1500..];
+                throw new InvalidOperationException($"刻录失败（growisofs 退出码 {p.ExitCode}）：{detail}。设备诊断：{probe}");
             }
             logLine($"growisofs 刻录完成（{what}已写入，光盘保持可追加）。");
         }
@@ -320,6 +573,48 @@ internal static class MacGrowisofsDriver
         {
             try { Directory.Delete(wrapperDir, true); } catch { /* ignore */ }
         }
+    }
+
+    /// <summary>失败现场诊断：设备节点是否存在、权限、mediainfo 能否打开、进程环境。</summary>
+    internal static string ProbeDevice(string rawDevice)
+    {
+        var sb = new StringBuilder();
+        try
+        {
+            sb.Append("exists=").Append(File.Exists(rawDevice) ? "yes" : "no");
+        }
+        catch (Exception ex)
+        {
+            sb.Append(" stat-err=").Append(ex.Message);
+        }
+        try
+        {
+            var psi = new ProcessStartInfo("/bin/sh")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add($"ls -l {rawDevice} 2>&1; echo '---'; {ResolveTool(MediaInfoTool)} {rawDevice} 2>&1 | tail -3; echo '---'; echo PATH=$PATH HOME=$HOME");
+            using var p = Process.Start(psi);
+            if (p is not null)
+            {
+                var output = p.StandardOutput.ReadToEndAsync();
+                if (p.WaitForExit(8000))
+                {
+                    string text = output.Result.Replace('\n', ' ').Replace("\r", string.Empty).Trim();
+                    if (text.Length > 800) text = text[..800];
+                    sb.Append(' ').Append(text);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            sb.Append(" probe-err=").Append(ex.Message);
+        }
+        return sb.ToString();
     }
 
     private static long DirectorySize(string directory)

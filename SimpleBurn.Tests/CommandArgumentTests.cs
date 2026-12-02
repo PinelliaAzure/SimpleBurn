@@ -40,12 +40,16 @@ public class CommandArgumentTests
     [Fact]
     public void MacGrowisofs_WrapperRedirectsStdinImageToTempFile()
     {
-        string script = MacGrowisofsDriver.BuildMkisofsWrapperScript("/opt/homebrew/bin/mkisofs");
+        string script = MacGrowisofsDriver.BuildMkisofsWrapperScript("/opt/homebrew/bin/mkisofs", "/dev/rdisk4");
 
         Assert.Contains("mktemp", script);
         Assert.Contains("cat > \"$tmp\"", script);
         Assert.Contains("-M|-dev", script);
-        Assert.Contains("exec '/opt/homebrew/bin/mkisofs'", script);
+        // 读完旧会话后立刻卸载卷，缩小「独占申请」被系统重新挂载打断的窗口。
+        Assert.Contains("diskutil unmountDisk /dev/disk4", script);
+        // 用完即删，避免残留上一会话镜像（曾累计 7GB）。
+        Assert.Contains("[ -n \"$tmp\" ] && rm -f \"$tmp\"", script);
+        Assert.DoesNotContain("exec ", script);
     }
 
     [Fact]

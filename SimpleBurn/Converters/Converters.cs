@@ -15,6 +15,16 @@ public class BytesConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>bool 取反（用于"仅待写入条目显示按钮"）。</summary>
+public class FalseConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is bool b && !b;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>数量 &gt; 1 → true（用于"多个光驱才显示选择框"）。</summary>
 public class GreaterThanOneConverter : IValueConverter
 {
@@ -50,6 +60,16 @@ public class ToneEqualsConverter : IValueConverter
 {
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         string.Equals(value as string, parameter as string, StringComparison.Ordinal);
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>0..1 比例 → 0..100 百分比（供 GlowProgress 使用）。</summary>
+public class RatioToPercentConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is double d ? d * 100 : 0d;
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();

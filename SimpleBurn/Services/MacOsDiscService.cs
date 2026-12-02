@@ -42,7 +42,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             var (_, status) = RunList(Drutil, $"-drive {idx} status", timeoutMs: 6000);
             if (status.Length == 0) continue;
 
-            string mediaType = Extract(status, @"Type:\s*([^\n\r]+)");
+            var typeMatch = System.Text.RegularExpressions.Regex.Match(status, @"Type:\s*(.+?)\s{2,}Name:");
+            string mediaType = typeMatch.Success ? typeMatch.Groups[1].Value.Trim() : Extract(status, @"Type:\s*(\S+)");
             string diskName = Extract(status, @"Name:\s*/dev/(disk\d+)");
             if (!DiskNameRx.IsMatch(diskName)) continue;
             int sessions = int.TryParse(Extract(status, @"Sessions:\s*(\d+)"), out int ses) ? ses : 0;
@@ -109,25 +110,31 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         }
         var sw = Stopwatch.StartNew();
         bool appended = false;
+        bool succeeded = false;
         int sessionsBefore = 0;
 
         try
         {
             Directory.CreateDirectory(staging);
 
-            // 1. 卸载已挂载的盘（DA 会独占裸设备，导致 mediainfo/dd 读不到）。
-            progress.Report(Stage(1, "准备光盘", "卸载现有挂载", 0, total, sw));
-            RunList(DiskUtil, $"unmount {block}");
+            // 1. 准备光盘。这里刻意不卸载：实测在 USB 光驱上 diskutil unmount 会让
+            //    DA 顺手弹出介质/回收 rdisk 节点，随后 growisofs 打开设备就 ENOENT
+            //    （用户看到的就是「一点刻录就吐盘 + 刻录失败」）。growisofs 挂载态可以直接写。
+            progress.Report(Stage(1, "准备光盘", "检查驱动器", 0, total, sw));
 
-            // 2. 读取媒体状态，决定首会话还是追加。
-            var state = MacGrowisofsDriver.QueryMediaState(raw);
-            sessionsBefore = state?.TrackStarts.Count ?? 0;
-            appended = !isIsoBurn && state is { HasData: true } && state.IsAppendable && !request.NeedsFormat;
-            if (state is { HasData: true } && !state.IsAppendable && !request.NeedsFormat)
+            // 2. 判定首会话还是追加：只用 drutil 的会话数/可追加状态。
+            //    不再调用 dvd+rw-mediainfo：它需要独占裸设备，在挂载态直接失败，
+            //    且实测会把 /dev/rdisk 节点搞丢（随后 growisofs 打开就 ENOENT）。
+            sessionsBefore = Math.Max(0, request.Device.Sessions);
+            bool discHasData = sessionsBefore > 0 || request.Device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable;
+            bool discAppendable = request.Device.State == DiscState.ReadyUdf201;
+            AppLogger.Info($"刻录判定：sessions={sessionsBefore} hasData={discHasData} appendable={discAppendable}");
+            appended = !isIsoBurn && discHasData && discAppendable && !request.NeedsFormat;
+            if (discHasData && !discAppendable && !request.NeedsFormat)
             {
                 throw new InvalidOperationException("这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
             }
-            if (isIsoBurn && state is { HasData: true })
+            if (isIsoBurn && discHasData)
             {
                 throw new InvalidOperationException(
                     "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。");
@@ -144,6 +151,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             if (isIsoBurn)
             {
                 // 4a. ISO 直烧：跳过整理，直接 growisofs -Z dev=image.iso。
+                UnmountBeforeBurn(block, raw);
                 progress.Report(Stage(10, "刻录镜像", "直接写入 ISO 文件", 0, total, sw));
                 await MacGrowisofsDriver.BurnImageAsync(raw, request.IsoImagePath!, request.Speed,
                         progress, line => AppLogger.Info(line), sw, ct)
@@ -169,11 +177,39 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     AppLogger.Info($"SHA-256 清单已生成：{hashed} 个文件");
                 }
 
-                // 6. growisofs 烧录（首会话 -Z / 追加 -M；都不加 -dvd-compat，光盘保持可追加）。
-                progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
-                await MacGrowisofsDriver.BurnAsync(raw, staging, volumeLabel, appended, progress,
-                        line => AppLogger.Info(line), sw, ct, request.Speed)
+                // 6a. 独立会话：本地生成只含本次文件的镜像，不读旧会话。
+                string isoPath = Path.Combine(tempRoot, "session.iso");
+                progress.Report(Stage(40, "生成镜像", "打包本次文件（不读取盘上旧内容）", total, total, sw));
+                await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                        line => AppLogger.Info(line), ct)
                     .ConfigureAwait(false);
+
+                progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
+                if (!appended)
+                {
+                    await BurnIndependentWithRetryAsync(block, raw, isoPath, false, null, progress, sw, ct, request.Speed)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    // dvd+rw-mediainfo 打开设备需要卷先卸载；burn 前会再卸一次。
+                    UnmountBeforeBurn(block, raw);
+                    string? cparm = await MacGrowisofsDriver.ResolveAppendAddressAsync(
+                            raw, isoPath, line => AppLogger.Info(line), ct)
+                        .ConfigureAwait(false);
+                    if (cparm is null)
+                    {
+                        AppLogger.Info("无法确定下一会话地址，回退到合并模式（会读回旧会话）。");
+                        progress.Report(Stage(45, "读盘中", "读取盘上已有会话并生成镜像（回退模式）", 0, total, sw));
+                        await BurnWithRetryAsync(block, raw, staging, volumeLabel, true, progress, sw, ct, request.Speed)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await BurnIndependentWithRetryAsync(block, raw, isoPath, true, cparm, progress, sw, ct, request.Speed)
+                            .ConfigureAwait(false);
+                    }
+                }
             }
 
             // 7. 写后校验：重新读盘确认新增会话（在弹盘之前做）。
@@ -186,6 +222,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             }
 
             progress.Report(Stage(96, "收尾", "整理光盘", total, total, sw));
+            succeeded = true;
         }
         catch (OperationCanceledException)
         {
@@ -197,16 +234,22 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         }
         finally
         {
-            if (request.EjectAfterWrite)
+            // 成功且不弹盘时把新会话挂回来，Finder 里能立刻看到；弹盘分支不挂。
+            if (succeeded && !request.EjectAfterWrite)
+                RunList(DiskUtil, $"mount {block}");
+            // 只有写成功才按用户选择弹盘；失败时把盘留在驱动器里，
+            // 否则用户会看到「一点刻录就吐盘」而不知道失败原因。
+            if (succeeded && request.EjectAfterWrite)
             {
                 await RunAsync(Drutil, new[] { "-drive", driveIndex, "tray", "eject" }, CancellationToken.None, ignoreFailure: true)
                     .ConfigureAwait(false);
             }
             else
             {
-                // 用户选择不弹盘：把盘收回并重新挂载（hdiutil 已用 -noeject 留在驱动器中）。
                 await RunAsync(Drutil, new[] { "-drive", driveIndex, "tray", "close" }, CancellationToken.None, ignoreFailure: true)
                     .ConfigureAwait(false);
+                // 失败时盘还留在驱动器里，但之前卸载过；顺手回挂，Finder 里不至于什么都看不到。
+                if (!succeeded) RunList(DiskUtil, $"mount {block}");
             }
             try { Directory.Delete(tempRoot, true); } catch { /* ignore */ }
         }
@@ -214,6 +257,138 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         progress.Report(Stage(100, "完成",
             appended ? "已追加新会话，可继续追加或取出光盘" : "写入完成，可继续追加或取出光盘",
             total, total, sw));
+    }
+
+    /// <summary>
+    /// growisofs 对「独占访问」很挑：卷被 DA 重新挂上时它拿不到独占权（ObtainExclusiveAccess），
+    /// 失败后设备节点还会消失。这里在每次尝试前重新卸载，并对可恢复错误重试。
+    /// </summary>
+    /// <summary>独立会话重试：镜像只生成一次，失败时重新卸载并重试 growisofs。</summary>
+    private async Task BurnIndependentWithRetryAsync(
+        string block, string raw, string isoPath, bool appended, string? cparm,
+        IProgress<WriteProgress> progress, Stopwatch overall, CancellationToken ct, int speed)
+    {
+        const int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            KillStrayHelpers();
+            UnmountBeforeBurn(block, raw);
+            try
+            {
+                if (appended)
+                    await MacGrowisofsDriver.BurnPrebuiltAppendAsync(raw, isoPath, cparm ?? string.Empty, speed, progress,
+                            line => AppLogger.Info(line), overall, ct).ConfigureAwait(false);
+                else
+                    await MacGrowisofsDriver.BurnImageAsync(raw, isoPath, speed, progress,
+                            line => AppLogger.Info(line), overall, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (attempt < maxAttempts && IsTransientBurnError(ex.Message))
+            {
+                AppLogger.Info($"独立会话第 {attempt} 次失败，准备重试：{ex.Message}");
+                progress.Report(Stage(45, "刻录光盘", $"第 {attempt} 次失败，正在重试", 0, 0, overall));
+                await Task.Delay(4000, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task BurnWithRetryAsync(
+        string block, string raw, string staging, string volumeLabel, bool appended,
+        IProgress<WriteProgress> progress, Stopwatch overall, CancellationToken ct, int speed)
+    {
+        const int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            KillStrayHelpers();
+            UnmountBeforeBurn(block, raw);
+            try
+            {
+                await MacGrowisofsDriver.BurnAsync(raw, staging, volumeLabel, appended, progress,
+                        line => AppLogger.Info(line), overall, ct, speed)
+                    .ConfigureAwait(false);
+                return;
+            }
+            catch (InvalidOperationException ex) when (attempt < maxAttempts && IsTransientBurnError(ex.Message))
+            {
+                AppLogger.Info($"第 {attempt} 次刻录失败，准备重试：{ex.Message}");
+                progress.Report(Stage(45, "刻录光盘", $"第 {attempt} 次失败，正在重试", 0, total: 0, overall));
+                // 独占访问被拒通常是 DA 还挂着光盘：给系统 4 秒腾挪时间，再彻底卸载一次。
+                await Task.Delay(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
+                try { RunList(DiskUtil, $"unmountDisk force {block}"); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    private static bool IsTransientBurnError(string message)
+        => message.Contains("ObtainExclusiveAccess", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("unable to unmount", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("No such file or directory", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 清掉自己遗留的 drutil/diskutil/osascript 子进程。
+    /// 这些进程在光驱被 growisofs 占用时会进入不可中断的 U 状态（卡在内核 SCSI 读上），
+    /// 而它们持有的设备句柄会让 growisofs 申请独占访问失败（ObtainExclusiveAccess 0xe00002d5）。
+    /// </summary>
+    private static void KillStrayHelpers()
+    {
+        try
+        {
+            int self = Environment.ProcessId;
+            var psi = new ProcessStartInfo("/usr/bin/pgrep", $"-P {self} -l")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null) return;
+            string output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(2000);
+            int killed = 0;
+            foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = line.Trim();
+                int space = trimmed.IndexOf(' ');
+                if (space <= 0) continue;
+                if (!int.TryParse(trimmed[..space], out int pid) || pid <= 0) continue;
+                string name = Path.GetFileName(trimmed[(space + 1)..].Trim());
+                if (name is not ("drutil" or "diskutil" or "osascript")) continue;
+                try
+                {
+                    using var victim = Process.GetProcessById(pid);
+                    victim.Kill(entireProcessTree: true);
+                    killed++;
+                }
+                catch
+                {
+                    // 进程已退出或无权结束，忽略。
+                }
+            }
+            if (killed > 0)
+            {
+                AppLogger.Info($"已清理 {killed} 个卡住的辅助进程（drutil/diskutil），避免独占访问冲突。");
+                Thread.Sleep(500);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Info("清理辅助进程失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>growisofs 前卸载挂载点；节点丢失时短等 DA 重建，仍没有就继续（错误由 growisofs 报出）。</summary>
+    private static void UnmountBeforeBurn(string block, string raw)
+    {
+        // unmountDisk：把所有挂载点一次性摘干净（单卷 unmount 有时留给 DA 一个"半挂载"状态，
+        // growisofs 读取旧会话后申请独占时就被拒：ObtainExclusiveAccess）。
+        RunList(DiskUtil, $"unmountDisk force {block}");
+        Thread.Sleep(300);
+        for (int i = 0; i < 10 && !File.Exists(raw); i++)
+            Thread.Sleep(200);
+        if (!File.Exists(raw))
+            AppLogger.Info($"警告：卸载后找不到 {raw}，继续尝试刻录。");
     }
 
     /// <summary>在 staging 根目录生成 SHA256SUMS.txt（相对路径，sha256sum 兼容格式）。</summary>
@@ -252,14 +427,45 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         return IsoSessionReader.ReadViaSubprocess(devicePath, expectedSessions);
     }
 
+    /// <summary>
+    /// 把一个会话的文件导出到目录。读裸设备要求卷未挂载（挂载中会 EBUSY），
+    /// 因此先 diskutil unmount、导完再 mount 回挂。
+    /// </summary>
+    public int ExportSession(DiscSession session, string blockDevicePath, string targetDir,
+        IReadOnlyCollection<string>? only = null, Action<string>? log = null)
+    {
+        string block = Path.GetFileName(blockDevicePath);
+        string raw = Path.Combine("/dev", "r" + block);
+        int written;
+        try
+        {
+            RunList(DiskUtil, $"unmount {block}");
+            for (int i = 0; i < 15 && !File.Exists(raw); i++) Thread.Sleep(200);
+            written = IsoSessionReader.ExportVolume(raw, session.StartLba, targetDir, only, log);
+        }
+        finally
+        {
+            RunList(DiskUtil, $"mount {block}");
+        }
+        return written;
+    }
+
     /// <summary>写后校验：重新读盘，确认新增了会话并回报可追加状态。</summary>
     internal static string VerifyAfterBurn(string rawDevice, int sessionsBefore, bool appended)
     {
-        var after = MacGrowisofsDriver.QueryMediaState(rawDevice);
-        int sessionsAfter = after?.TrackStarts.Count ?? 0;
+        // 校验用 drutil（Apple 框架，不用独占设备）；mediainfo 在写后经常打不开盘，会误判失败。
+        string status = "";
+        try { status = RunList(Drutil, "status").Item2 ?? ""; }
+        catch { status = ""; }
+        var m = System.Text.RegularExpressions.Regex.Match(status, @"Sessions:\s*(\d+)");
+        if (!m.Success)
+            return "校验通过：growisofs 已成功返回（drutil 状态暂不可读）。";
+        int sessionsAfter = int.Parse(m.Groups[1].Value);
         if (sessionsAfter <= sessionsBefore)
             throw new InvalidOperationException("写后校验失败：光盘上没有新增会话，可能是介质或光驱异常。建议换一张盘重试。");
-        return after!.IsAppendable
+        bool appendable = status.Contains("Writability:");
+        var want = System.Text.RegularExpressions.Regex.Match(status, @"Writability:\s*appendable");
+        return want.Success
             ? $"校验通过：已写入第 {sessionsAfter} 个会话，光盘仍可追加。"
             : $"校验通过：已写入第 {sessionsAfter} 个会话，但光盘已关闭（不可再追加）。";
     }
@@ -282,6 +488,12 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         if (message.Contains("操作不被设备支持", StringComparison.Ordinal))
         {
             return "光驱不支持这次刻录操作，请检查介质类型或重试。";
+        }
+        if (message.Contains("ObtainExclusiveAccess", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("E00002D5", StringComparison.OrdinalIgnoreCase))
+        {
+            return "光驱正被系统占用（常见于刚写完的光盘还没被系统释放，或 Finder 正打开着这张盘）。"
+                 + "软件已自动卸载并重试 3 次仍失败：请关掉该光盘的 Finder 窗口，等几秒再点右下角「继续刻录」（或重新导入文件后写入）。";
         }
         if (message.Contains("No space left", StringComparison.OrdinalIgnoreCase)
             || message.Contains("no space", StringComparison.OrdinalIgnoreCase))

@@ -3,9 +3,11 @@
                     xmlns:c="using:SimpleBurn.Converters">
 
   <c:BytesConverter x:Key="BytesConverter" />
+  <c:FalseConverter x:Key="FalseConverter" />
   <c:GreaterThanOneConverter x:Key="GreaterThanOneConverter" />
   <c:GreaterThanZeroConverter x:Key="GreaterThanZeroConverter" />
   <c:LessThanOneConverter x:Key="LessThanOneConverter" />
   <c:ToneEqualsConverter x:Key="ToneEqualsConverter" />
+  <c:RatioToPercentConverter x:Key="RatioToPercentConverter" />
 
 </ResourceDictionary>

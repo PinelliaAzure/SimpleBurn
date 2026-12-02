@@ -34,6 +34,31 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public ObservableCollection<PendingFile> Files { get; } = new();
     public ObservableCollection<DiscSession> Sessions { get; } = new();
 
+    /// <summary>统一文件区：待写入文件（亮）+ 盘上已有文件（浅，默认不勾选）。</summary>
+    public ObservableCollection<DiskEntry> Entries { get; } = new();
+
+    /// <summary>「新增文件」卡片：本次待写入的文件。</summary>
+    public ObservableCollection<DiskEntry> PendingEntries { get; } = new();
+
+    /// <summary>「最近会话」卡片：光盘上最近一次会话里的文件。</summary>
+    public ObservableCollection<DiskEntry> RecentEntries { get; } = new();
+
+    private bool _diskIconView = true;
+    /// <summary>盘上文件用图标视图（Finder 式）；false 为列表。</summary>
+    public bool IsDiskIconView
+    {
+        get => _diskIconView;
+        set
+        {
+            if (_diskIconView == value) return;
+            _diskIconView = value;
+            Raise(nameof(IsDiskIconView));
+            Raise(nameof(IsDiskListView));
+        }
+    }
+
+    public bool IsDiskListView => !_diskIconView;
+
     private DiscDevice? _selectedDevice;
     public DiscDevice? SelectedDevice
     {
@@ -92,8 +117,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public bool IsBusy
     {
         get => _isBusy;
-        set => Set(ref _isBusy, value);
+        set
+        {
+            Set(ref _isBusy, value);
+            Raise(nameof(IsOptionsVisible));
+            Raise(nameof(CanEditOptions));
+            Raise(nameof(IsIdle));
+            Raise(nameof(CurrentOperation));
+            Raise(nameof(CanWrite));
+            Raise(nameof(PrimaryButtonText));
+        }
     }
+
+    public bool IsIdle => !_isBusy;
 
     public bool IsRefreshing => Volatile.Read(ref _refreshing) == 1;
 
@@ -113,6 +149,80 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public string StatusTone { get; private set; } = "Secondary";
 
+    /// <summary>介质类型（左下角信息卡）。</summary>
+    public string MediaText
+    {
+        get
+        {
+            string t = SelectedDevice?.MediaType ?? string.Empty;
+            int idx = t.IndexOf("Name:", StringComparison.OrdinalIgnoreCase);
+            if (idx > 0) t = t[..idx];
+            return string.IsNullOrWhiteSpace(t) ? "无光盘" : t.Trim();
+        }
+    }
+
+    /// <summary>会话数量与已用空间（左下角信息卡）。</summary>
+    public string SessionsInfoText => SelectedDevice is null || SelectedDevice.Sessions == 0
+        ? "暂无"
+        : $"{SelectedDevice.Sessions} 个 · 已用 {FormatBytes(SelectedDevice.UsedBytes)}";
+
+    /// <summary>驱动器概况：外置 USB 光驱（左下角信息卡）。</summary>
+    public string DriveConnectedText => SelectedDevice is null ? "未检测到" : "已连接";
+
+    public string DriveSummaryText => SelectedDevice is null
+        ? "未检测到驱动器"
+        : PlatformHelper.IsMacOS
+            ? $"外置驱动器 · {System.IO.Path.GetFileName(SelectedDevice.DevicePath)}"
+            : SelectedDevice.DisplayName;
+
+    private string _lastWriteText = "—";
+    /// <summary>最近一次写入结果（左下角信息卡）。</summary>
+    public string LastWriteText
+    {
+        get => _lastWriteText;
+        set => Set(ref _lastWriteText, value);
+    }
+
+    /// <summary>「新增文件」卡片标题里的数量文案。</summary>
+    public string PendingCountText => PendingEntries.Count == 0
+        ? "还没有文件"
+        : $"{PendingEntries.Count} 个 · {FormatBytes(PendingEntries.Sum(e => e.SizeBytes))}";
+
+    /// <summary>「最近会话」卡片标题里的摘要。</summary>
+    public string RecentSummaryText
+    {
+        get
+        {
+            var recent = Sessions.OrderByDescending(x => x.Index).FirstOrDefault();
+            return recent is null ? "这张盘还没有会话" : $"会话 {recent.Index} · {recent.Summary}";
+        }
+    }
+
+    public int RecentSelectedCount => RecentEntries.Count(e => e.IsSelected);
+    public string RecentSelectedText => $"已勾选 {RecentSelectedCount} 个";
+
+    private bool _isSettingsPage = false;
+    public bool IsSettingsPage
+    {
+        get => _isSettingsPage;
+        set { if (Set(ref _isSettingsPage, value)) { Raise(nameof(IsBurnPage)); } }
+    }
+
+    public bool IsBurnPage => !_isSettingsPage;
+
+    /// <summary>设置页「关于」里的版本号。</summary>
+    public string VersionText => typeof(MainWindowViewModel).Assembly.GetName().Version?.ToString(3) ?? "2.0.0";
+
+    /// <summary>设置页里展示的日志路径。</summary>
+    public string LogPathText => AppLogger.CurrentLogPath;
+
+    private int _selectedTheme;
+    public int SelectedTheme
+    {
+        get => _selectedTheme;
+        set => Set(ref _selectedTheme, value);
+    }
+
     private int _progressPercent;
     public int ProgressPercent
     {
@@ -124,17 +234,47 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string ProgressStage
     {
         get => _progressStage;
-        set => Set(ref _progressStage, value);
+        set { Set(ref _progressStage, value); Raise(nameof(CurrentOperation)); }
     }
 
     private string _progressDetail = string.Empty;
     public string ProgressDetail
     {
         get => _progressDetail;
-        set => Set(ref _progressDetail, value);
+        set { Set(ref _progressDetail, value); Raise(nameof(CurrentOperation)); }
     }
 
+    private string _stageWord = string.Empty;
+    /// <summary>当前阶段的状态词（读盘中/刻录中/校验中…），日志末行右侧闪烁显示。</summary>
+    public string StageWord
+    {
+        get => _stageWord;
+        set => Set(ref _stageWord, value);
+    }
+
+    private string _lastLoggedStage = string.Empty;
+
+    /// <summary>把刻录阶段的英文/内部名换成用户能懂的状态词。</summary>
+    private static string StageWordFor(string stage) => stage switch
+    {
+        "整理文件" or "整合文件" or "准备文件" => "准备文件中",
+        "准备刻录" => "读盘中",
+        "刻录光盘" or "写入光盘" => "刻录中",
+        "校验光盘" => "校验中",
+        "收尾" or "整理光盘" => "收尾中",
+        "完成" => "完成",
+        _ => string.IsNullOrWhiteSpace(stage) ? "处理中" : stage
+    };
+
+    /// <summary>日志区顶部的「当前操作」提示，避免长时间读盘时看起来像卡死。</summary>
+    public string CurrentOperation => IsBusy
+        ? string.IsNullOrWhiteSpace(ProgressStage) ? "正在准备…" : $"{ProgressStage} · {ProgressDetail}"
+        : string.Empty;
+
     private string _logText = string.Empty;
+    /// <summary>日志区是否已有内容（为空时显示占位提示）。</summary>
+    public bool HasLog => !string.IsNullOrEmpty(_logText);
+
     public string LogText
     {
         get => _logText;
@@ -185,16 +325,31 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public bool HasSessions => Sessions.Count > 0;
 
-    public string SessionsSummary => Sessions.Count == 0 ? string.Empty : $"盘上已有 {Sessions.Count} 个会话";
+    public string SessionsSummary => Entries.Count == 0
+        ? string.Empty
+        : $"待写入 {Entries.Count(e => !e.IsOnDisc)} · 盘上 {Entries.Count(e => e.IsOnDisc)}";
 
-    public string SessionsCardTitle => HasSessions ? SessionsSummary : "盘上内容";
+    public string SessionsCardTitle => Entries.Count == 0 ? "文件" : $"文件（{SessionsSummary}）";
+
+    public bool EmptyEntriesHintVisible => Entries.Count == 0;
 
     /// <summary>文件名 / 层级对 ISO 9660 + Joliet 的兼容性警告（前 3 条）。</summary>
     public string CompatWarnings
     {
         get
         {
-            var warnings = NameCompatibilityChecker.Check(Files);
+            var warnings = new List<string>(NameCompatibilityChecker.Check(Files));
+            // 会话多 + 待写大文件：追加前要先读回整盘旧内容，耗时随会话线性增长，容易中途掉线。
+            if (PlatformHelper.IsMacOS && SelectedDevice is { Sessions: >= 5 })
+            {
+                long pending = Files.Sum(f => f.SizeBytes);
+                if (pending >= 100L * 1024 * 1024)
+                {
+                    warnings.Insert(0,
+                        $"这张盘已有 {SelectedDevice.Sessions} 个会话，追加前需先读回全部旧内容（约 {SelectedDevice.Sessions * 40} 秒以上），"
+                        + "写入大文件容易中途失败；建议换一张空光盘写这次的大文件。");
+                }
+            }
             if (warnings.Count == 0) return string.Empty;
             string head = string.Join("；", warnings.Take(3));
             return warnings.Count > 3 ? $"{head} 等 {warnings.Count} 条警告" : head;
@@ -203,10 +358,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public bool HasCompatWarnings => CompatWarnings.Length > 0;
 
-    /// <summary>写入选项卡：有盘且选了文件（可写状态）才显示。</summary>
-    public bool IsOptionsVisible => SelectedDevice is not null
-        && Files.Count > 0
-        && SelectedDevice.State is not DiscState.NotRewritable;
+    /// <summary>刻录选项常显（没放光盘也能看到，先调好卷标/速度再放盘）。</summary>
+    public bool IsOptionsVisible => true;
+
+    /// <summary>刻录选项是否可编辑：只有刻录进行中置灰，避免中途改卷标/速度；放盘前也可正常编辑。</summary>
+    public bool CanEditOptions => !IsBusy;
 
     /// <summary>读取盘上全部会话（macOS 挂载器只显示第一会话，这里直接解析 ISO 9660 目录）。</summary>
     /// <summary>会话扫描进行中（裸读期间暂停 drutil 轮询，避免 SCSI 抢占总线把光驱卡死）。</summary>
@@ -215,9 +371,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public async Task LoadSessionsAsync()
     {
         var device = SelectedDevice;
-        if (!PlatformHelper.IsMacOS || device is null || device.Sessions == 0)
+        if (!PlatformHelper.IsMacOS) return;
+        if (device is null) return;   // 刷新间隙保持上次列表，真正没盘时由 ApplyDevices 清空
+        if (device.Sessions == 0)
         {
             ApplySessions(Array.Empty<DiscSession>());
+            _scannedKey = null;
             return;
         }
         // 防并发：上一轮还没读完时不叠加（否则 ApplySessions(empty) 会互相覆盖）。
@@ -232,17 +391,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             while (IsRefreshing && spins++ < 150)
                 await Task.Delay(200).ConfigureAwait(true);
             if (IsRefreshing) return;
+            string key = device.DevicePath + "|" + device.Sessions;
+            if (_scannedKey == key && Sessions.Count > 0) return;
             var readTask = Task.Run(() => ReadSessionsCore(device.DevicePath, device.Sessions));
             // 子进程扫描 140s 内会被 kill；这里 150s 只是 UI 兜底。
             var finished = await Task.WhenAny(readTask, Task.Delay(TimeSpan.FromSeconds(150))).ConfigureAwait(true);
             var ok = finished == readTask && readTask.IsCompletedSuccessfully && readTask.Result is not null;
             Volatile.Write(ref _scanFailStreak, ok ? 0 : Volatile.Read(ref _scanFailStreak) + 1);
-            _marshal(() => ApplySessions(ok ? readTask.Result! : Array.Empty<DiscSession>()));
+            if (ok)
+            {
+                _scannedKey = device.DevicePath + "|" + device.Sessions;
+                _marshal(() => ApplySessions(readTask.Result!));
+            }
+            // 失败时保留上次的会话列表，不清空：否则面板会「反复出现和消失」。
         }
         catch
         {
             Volatile.Write(ref _scanFailStreak, Volatile.Read(ref _scanFailStreak) + 1);
-            _marshal(() => ApplySessions(Array.Empty<DiscSession>()));
         }
         finally
         {
@@ -252,6 +417,208 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private int _scanFailStreak;
 
+    /// <summary>上次成功扫描的「设备+会话数」键：定时刷新重建设备对象时不重复扫描，避免面板闪动。</summary>
+    private string? _scannedKey;
+
+    /// <summary>把一个会话的全部文件导出到目标目录（后台线程读裸盘，结果写日志）。</summary>
+    public async Task ExportSessionAsync(DiscSession session, string targetDir, CancellationToken ct = default)
+    {
+        var device = SelectedDevice;
+        if (device is null) return;
+        Log($"开始导出会话 {session.Index}（{session.VolumeLabel}）→ {targetDir}");
+        try
+        {
+            var service = _disc;
+            int count = await Task.Run(() =>
+                service is MacOsDiscService mac
+                    ? mac.ExportSession(session, device.DevicePath, targetDir)
+                    : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir),
+                ct).ConfigureAwait(true);
+            Log($"导出完成：会话 {session.Index} 共 {count} 个文件 → {targetDir}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"导出会话失败：{ex.Message}");
+            Log($"导出失败：{ex.Message}");
+        }
+    }
+
+    private void RebuildEntries()
+    {
+        Entries.Clear();
+        PendingEntries.Clear();
+        RecentEntries.Clear();
+        foreach (var f in Files)
+        {
+            var pendingEntry = new DiskEntry
+            {
+                Kind = EntryKind.Pending,
+                Name = f.Name,
+                Badge = DiskEntry.BadgeFor(f.Name),
+                RelPath = f.Path,
+                SizeBytes = f.SizeBytes,
+            };
+            Entries.Add(pendingEntry);
+            PendingEntries.Add(pendingEntry);
+        }
+
+        var recent = Sessions.OrderByDescending(x => x.Index).FirstOrDefault();
+        if (recent is not null)
+        {
+            var seenRecent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rel in recent.Files)
+            {
+                string name = System.IO.Path.GetFileName(rel);
+                if (!seenRecent.Add(name)) continue;
+                RecentEntries.Add(new DiskEntry
+                {
+                    Kind = EntryKind.OnDisc,
+                    Name = name,
+                    Badge = DiskEntry.BadgeFor(name),
+                    SessionIndex = recent.Index,
+                    RelPath = rel,
+                });
+            }
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var session in Sessions.OrderByDescending(x => x.Index))
+            foreach (string rel in session.Files)
+            {
+                string name = System.IO.Path.GetFileName(rel);
+                if (!seen.Add(name)) continue;
+                Entries.Add(new DiskEntry
+                {
+                    Kind = EntryKind.OnDisc,
+                    Name = name,
+                    Badge = DiskEntry.BadgeFor(name),
+                    SessionIndex = session.Index,
+                    RelPath = rel,
+                });
+            }
+        Raise(nameof(SessionsSummary));
+        Raise(nameof(SessionsCardTitle));
+        Raise(nameof(EmptyEntriesHintVisible));
+        Raise(nameof(IsOptionsVisible));
+        Raise(nameof(HasSessions));
+        Raise(nameof(PendingCountText));
+        Raise(nameof(RecentSummaryText));
+        Raise(nameof(RecentSelectedCount));
+        Raise(nameof(RecentSelectedText));
+    }
+
+    /// <summary>导出「最近会话」：勾选了则只导勾选的，没勾选就整会话导出。</summary>
+    public async Task ExportRecentAsync(string targetDir, CancellationToken ct = default)
+    {
+        var session = Sessions.OrderByDescending(x => x.Index).FirstOrDefault();
+        if (session is null) { Log("这张盘上还没有可导出的会话。"); return; }
+        var picked = RecentEntries.Where(e => e.IsSelected).Select(e => e.RelPath).ToList();
+        try
+        {
+            Log(picked.Count == 0
+                ? $"开始导出整个会话 {session.Index} → {targetDir}"
+                : $"开始导出会话 {session.Index} 的 {picked.Count} 个文件 → {targetDir}");
+            await ExportSessionSelectedAsync(session, picked, targetDir, ct);
+        }
+        catch (Exception ex)
+        {
+            Log($"导出失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>导出统一文件区里勾选的盘上文件（按会话分批）。</summary>
+    public async Task ExportSelectedEntriesAsync(string targetDir, CancellationToken ct = default)
+    {
+        var device = SelectedDevice;
+        if (device is null) return;
+        var selected = Entries.Where(e => e.IsOnDisc && e.IsSelected).ToList();
+        if (selected.Count == 0) { Log("没有勾选任何文件。"); return; }
+
+        Log($"开始导出 {selected.Count} 个文件 → {targetDir}");
+        try
+        {
+            var service = _disc;
+            int total = 0;
+            foreach (var group in selected.GroupBy(e => e.SessionIndex))
+            {
+                var session = Sessions.FirstOrDefault(s => s.Index == group.Key);
+                if (session is null) continue;
+                var paths = group.Select(e => e.RelPath).ToList();
+                total += await Task.Run(() =>
+                    service is MacOsDiscService mac
+                        ? mac.ExportSession(session, device.DevicePath, targetDir, paths)
+                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
+                    ct).ConfigureAwait(true);
+            }
+            Log($"导出完成：共 {total} 个文件 → {targetDir}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"导出文件失败：{ex.Message}");
+            Log($"导出失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>拖拽到 Finder：把指定盘上文件解到临时目录，返回本地路径。</summary>
+    public async Task<List<string>> PrepareDragEntriesAsync(IReadOnlyList<DiskEntry> rows, string tempDir,
+        CancellationToken ct = default)
+    {
+        var device = SelectedDevice;
+        var result = new List<string>();
+        if (device is null || rows.Count == 0) return result;
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var service = _disc;
+            foreach (var group in rows.GroupBy(e => e.SessionIndex))
+            {
+                var session = Sessions.FirstOrDefault(s => s.Index == group.Key);
+                if (session is null) continue;
+                var paths = group.Select(e => e.RelPath).ToList();
+                await Task.Run(() =>
+                    service is MacOsDiscService mac
+                        ? mac.ExportSession(session, device.DevicePath, tempDir, paths)
+                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, tempDir, paths),
+                    ct).ConfigureAwait(true);
+                foreach (var e in group)
+                {
+                    string local = System.IO.Path.Combine(tempDir, e.Name);
+                    if (System.IO.File.Exists(local)) result.Add(local);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"拖拽导出失败：{ex.Message}");
+            Log($"拖拽导出失败：{ex.Message}");
+        }
+        return result;
+    }
+
+    /// <summary>导出会话里勾选的若干文件（only 为相对路径集合）。</summary>
+    public async Task ExportSessionSelectedAsync(DiscSession session, IReadOnlyCollection<string> paths,
+        string targetDir, CancellationToken ct = default)
+    {
+        var device = SelectedDevice;
+        if (device is null || paths.Count == 0) return;
+        Log($"开始导出会话 {session.Index} 的 {paths.Count} 个文件 → {targetDir}");
+        try
+        {
+            var service = _disc;
+            int count = await Task.Run(() =>
+                service is MacOsDiscService mac
+                    ? mac.ExportSession(session, device.DevicePath, targetDir, paths)
+                    : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
+                ct).ConfigureAwait(true);
+            Log($"导出完成：会话 {session.Index} 共 {count} 个文件 → {targetDir}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"导出文件失败：{ex.Message}");
+            Log($"导出失败：{ex.Message}");
+        }
+    }
+
     private IReadOnlyList<DiscSession>? ReadSessionsCore(string devicePath, int expectedSessions)
         => _disc is MacOsDiscService mac ? mac.ReadDiscSessions(devicePath, expectedSessions) : null;
 
@@ -259,6 +626,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         Sessions.Clear();
         foreach (var session in sessions) Sessions.Add(session);
+        RebuildEntries();
         Raise(nameof(HasSessions));
         Raise(nameof(SessionsSummary));
         Raise(nameof(SessionsCardTitle));
@@ -357,6 +725,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         _disc = disc;
         _executor = executor ?? CreateDefaultExecutor(disc);
         _marshal = marshal ?? (action => Dispatcher.UIThread.Post(action));
+        Files.CollectionChanged += (_, _) => RebuildEntries();
         ClearFilesCommand = new RelayCommand(_ => ClearFiles());
         RemoveFileCommand = new RelayCommand(p =>
         {
@@ -397,12 +766,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void ApplyDevices(IReadOnlyList<DiscDevice> devices)
     {
-        Devices.Clear();
-        foreach (var d in devices) Devices.Add(d);
+        // 原地替换：直接 Clear+Add 会让 ComboBox 的选中项瞬间变成 null，
+        // 触发 LoadSessionsAsync 清空会话列表 → 面板「反复出现和消失」。
+        bool same = Devices.Count == devices.Count
+            && Devices.Select(DeviceKey).SequenceEqual(devices.Select(DeviceKey));
+        if (!same)
+        {
+            Devices.Clear();
+            foreach (var d in devices) Devices.Add(d);
+        }
 
         if (Devices.Count == 0)
         {
             SelectedDevice = null;
+            ApplySessions(Array.Empty<DiscSession>());
+            _scannedKey = null;
             UpdateStatusForNoDisc();
             RaiseCapacity();
             return;
@@ -441,6 +819,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         Raise(nameof(CapacityText));
         Raise(nameof(CapacityRatio));
+        Raise(nameof(MediaText));
+        Raise(nameof(SessionsInfoText));
+        Raise(nameof(DriveSummaryText));
         Raise(nameof(CanWrite));
         Raise(nameof(PrimaryButtonText));
         Raise(nameof(IsPlanVisible));
@@ -592,15 +973,28 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             IsoImagePath = IsoImagePath
         };
 
+        // 写入前必须停掉轮询并等正在跑的刷新结束：刷新会起 drutil 子进程，
+        // 卡住的 drutil 会让 growisofs 申请独占失败（ObtainExclusiveAccess）。
+        for (int i = 0; i < 40 && (IsRefreshing || IsSessionScanInFlight); i++)
+            await Task.Delay(100).ConfigureAwait(false);
         IsBusy = true;
+        await Task.Delay(200).ConfigureAwait(false);
         Raise(nameof(CanWrite));
         _writeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
+        _lastLoggedStage = string.Empty;
         var progress = new Progress<WriteProgress>(p =>
         {
             ProgressPercent = p.Percent;
             ProgressStage = p.Stage;
             ProgressDetail = p.Detail;
+            string word = StageWordFor(p.Stage);
+            StageWord = word;
+            if (word != _lastLoggedStage)
+            {
+                _lastLoggedStage = word;
+                Log(string.IsNullOrWhiteSpace(p.Detail) ? word : $"{word}：{p.Detail}");
+            }
             onProgress(p);
         });
 
@@ -610,6 +1004,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             Log(IsIsoBurn
                 ? $"写入完成：ISO 镜像（{FormatBytes(request.Files.Sum(f => f.SizeBytes))}）"
                 : $"写入完成：{request.Files.Count} 项，{FormatBytes(request.Files.Sum(f => f.SizeBytes))}");
+            LastWriteText = $"{DateTime.Now:HH:mm} 成功";
             await RefreshDevicesAsync(); // 写完后重新探测，状态应从空白变成可追加
             await LoadSessionsAsync();   // 并刷新盘上会话历史
             return true;
@@ -622,13 +1017,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            Log($"写入失败：{ex.Message}");
+            string msg = ex.Message;
+            if (msg.Contains("exists=no", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("No such file or directory", StringComparison.OrdinalIgnoreCase))
+            {
+                msg = "光驱在刻录过程中掉线了（USB 连接断开，常见于供电不足或接口松动）。请把光驱拔下重插到 Mac 的 USB 口（不要经 hub），再点「诊断」确认能识别；数据没有写入，可以重新导入后再试。"
+                    + "请重新插好光驱、确认光盘还在，再试一次。";
+            }
+            Log($"写入失败：{msg}");
+            LastWriteText = $"{DateTime.Now:HH:mm} 失败";
             AppLogger.Error($"写入失败：{ex}");
             return false;
         }
         finally
         {
             IsBusy = false;
+            StageWord = string.Empty;
+            _lastLoggedStage = string.Empty;
             ProgressPercent = 0;
             Raise(nameof(CanWrite));
         }
@@ -636,11 +1041,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public void CancelWrite() => _writeCts?.Cancel();
 
-    private void Log(string message)
+    public void Log(string message)
     {
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
         LogText = string.IsNullOrEmpty(LogText) ? line : LogText + Environment.NewLine + line;
         Raise(nameof(LogText));
+        Raise(nameof(HasLog));
         AppLogger.Info(message);
     }
 
@@ -656,7 +1062,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         string[] units = { "B", "KB", "MB", "GB", "TB" };
         double v = bytes;
         int i = 0;
-        while (v >= 1024 && i < units.Length - 1) { v /= 1024; i++; }
+        while (v >= 1000 && i < units.Length - 1) { v /= 1000; i++; }
         return $"{v:0.#} {units[i]}";
     }
 
