@@ -123,10 +123,7 @@
               </StackPanel>
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding StatusTitle}" VerticalAlignment="Center" />
             </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Classes="secondary" Content="重新运行诊断" FontSize="11.5" Click="OnDoctorClick" />
-              <Button Classes="secondary" Content="打开日志文件" FontSize="11.5" Click="OnOpenLogClick" />
-            </StackPanel>
+            <Button Classes="secondary" Content="重新运行诊断" FontSize="11.5" HorizontalAlignment="Left" Click="OnDoctorClick" />
           </StackPanel>
 
           <TextBox Grid.Row="2" x:Name="DiagReport"
