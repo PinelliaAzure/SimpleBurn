@@ -160,9 +160,11 @@ public partial class MainWindow : Window
         await Vm.ExportWholeSessionAsync(view, picked[0]);
     }
 
-    private void OnNavBurnClick(object? sender, RoutedEventArgs e) => Vm.IsSettingsPage = false;
-
-    private void OnNavSettingsClick(object? sender, RoutedEventArgs e) => Vm.IsSettingsPage = true;
+    private void OnOpenSettingsClick(object? sender, RoutedEventArgs e)
+    {
+        var win = new SettingsWindow { DataContext = Vm };
+        _ = win.ShowDialog(this);
+    }
 
     /// <summary>左下角「诊断详情」：直接跳到设置并弹出诊断报告。</summary>
     private async void OnChangelogClick(object? sender, RoutedEventArgs e)

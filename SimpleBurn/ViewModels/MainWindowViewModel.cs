@@ -130,6 +130,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             Raise(nameof(CanEditOptions));
             Raise(nameof(IsIdle));
             Raise(nameof(CurrentOperation));
+            Raise(nameof(BottomStage));
             Raise(nameof(CanWrite));
             Raise(nameof(PrimaryButtonText));
         }
@@ -240,7 +241,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string ProgressStage
     {
         get => _progressStage;
-        set { Set(ref _progressStage, value); Raise(nameof(CurrentOperation)); }
+        set { Set(ref _progressStage, value); Raise(nameof(CurrentOperation)); Raise(nameof(BottomStage)); }
     }
 
     private string _progressDetail = string.Empty;
@@ -273,6 +274,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     };
 
     /// <summary>日志区顶部的「当前操作」提示，避免长时间读盘时看起来像卡死。</summary>
+    /// <summary>底栏左侧阶段标题：空闲时固定「就绪」，进行中显示当前阶段。</summary>
+    public string BottomStage => IsBusy
+        ? string.IsNullOrWhiteSpace(ProgressStage) ? "处理中…" : ProgressStage
+        : "就绪";
+
     public string CurrentOperation => IsBusy
         ? string.IsNullOrWhiteSpace(ProgressStage) ? "正在准备…" : $"{ProgressStage} · {ProgressDetail}"
         : string.Empty;
@@ -1004,6 +1010,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         Raise(nameof(MediaText));
         Raise(nameof(SessionsInfoText));
         Raise(nameof(DriveSummaryText));
+        Raise(nameof(DriveConnectedText));
         Raise(nameof(CanWrite));
         Raise(nameof(PrimaryButtonText));
         Raise(nameof(IsPlanVisible));

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>简单刻录 · 设计稿 v10</title>
+<style>
+:root{
+  --bg:#F2F2F7;--window:#FFFFFF;--card:#FFFFFF;--field:#F5F5F8;--line:#E8E8ED;--hairline:#EFEFF3;
+  --text:#1C1C1E;--text-2:#3A3A3C;--text-3:#8E8E93;--text-4:#B0B0B6;
+  --accent:#0A84FF;--accent-soft:#EAF3FF;--success:#30B15F;--warning:#FF9F0A;--danger:#FF453A;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:#DDDEE3;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;color:var(--text)}
+.window{width:1180px;height:712px;background:var(--bg);border-radius:12px;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(20,20,40,.22)}
+.titlebar{height:44px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;background:var(--window);border-bottom:1px solid var(--hairline);font-size:13px;font-weight:600}
+.lights{position:absolute;left:14px;top:15px;display:flex;gap:8px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.lights i:nth-child(1){background:#FF5F57}.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.main{flex:1;min-height:0;display:flex;flex-direction:column;padding:14px 18px 0}
+.topbar{flex:none;display:flex;align-items:center;margin-bottom:12px}
+.app-name{font-size:14px;font-weight:700;letter-spacing:.2px}
+.version{margin-left:8px}
+.caption{font-size:10.5px;color:var(--text-3)}
+.spacer{flex:1}
+.btn{border-radius:8px;border:0;font-size:12px;padding:7px 14px;cursor:default}
+.btn.ghost{background:transparent;color:var(--text-2)}
+.btn.primary{background:var(--accent);color:#fff;font-weight:600}
+.btn.primary:disabled{background:#D6D6DC;color:#fff}
+.btn.gear{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:transparent;color:var(--text-2);font-size:12px}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:340px 1fr;gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-height:0}
+.card{background:var(--card);border-radius:12px;box-shadow:0 1px 2px rgba(0,0,0,.05);padding:14px}
+.card-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.card-title{font-size:12.5px;font-weight:600}
+.state-card{padding:12px 14px}
+.state-top{display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--success);display:block;flex:none}
+.state-title{font-size:13px;font-weight:700}
+.state-media{margin-left:auto;font-size:10px;color:var(--text-3)}
+.state-detail{font-size:10.5px;color:var(--text-3);margin-top:4px}
+.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:5%;background:var(--accent);border-radius:2px}
+.state-cap{font-size:10px;color:var(--text-2);margin-top:5px;font-weight:500}
+.state-rows{display:flex;gap:18px;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)}
+.state-rows div{font-size:10px;color:var(--text-3)}
+.state-rows b{display:block;color:var(--text-2);font-weight:500;font-size:10.5px;margin-top:1px}
+.field{height:30px;border:1px solid var(--line);border-radius:8px;background:#FAFAFC;display:flex;align-items:center;padding:0 10px;font-size:12px;color:var(--text-2);justify-content:space-between}
+.opt-row{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-2);margin-top:9px}
+.box{width:14px;height:14px;border:1px solid var(--text-4);border-radius:4px;flex:none;background:#fff}
+.box.on{background:var(--accent);border-color:var(--accent);position:relative}
+.box.on:after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.log-card{flex:1;min-height:0;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.log-head{display:flex;align-items:center;padding:12px 14px 8px}
+.log-body{padding:0 14px 10px;font-size:10.5px;color:var(--text-2);line-height:1.75;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;flex:1}
+.empty{color:var(--text-4);text-align:center;font-size:11px;padding:70px 0}
+.import-zone{border:1.4px dashed rgba(10,132,255,.5);border-radius:10px;height:96px;display:flex;align-items:center;justify-content:center;background:#F7FAFF}
+.import-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
+.plus{width:34px;height:34px;border-radius:50%;border:1px solid rgba(10,132,255,.55);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:17px;background:#fff}
+.import-tip{font-size:12px}.import-tip b{color:var(--accent);font-weight:600}
+.slim{height:36px;border-radius:9px;background:#F5F8FE;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--accent);margin-bottom:8px}
+.frow{display:flex;align-items:center;gap:10px;padding:7px 2px;font-size:12px;border-bottom:1px solid var(--hairline)}
+.badge{width:26px;height:26px;border-radius:6px;background:var(--field);display:flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:700;color:var(--accent);flex:none}
+.fname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsize{font-size:10.5px;color:var(--text-3)}
+.x{color:var(--text-4);font-size:11px;width:16px;text-align:center}
+.sess-card{flex:1;min-height:0;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.sess-head{display:flex;align-items:center;gap:8px;padding:14px 16px 10px}
+.sess-list{overflow:auto;padding:0 10px 10px;flex:1}
+.sblock{border-radius:10px;margin:5px 0}
+.sblock.expanded{background:var(--field);padding-bottom:6px}
+.srow{display:flex;align-items:center;gap:10px;padding:9px 12px;font-size:12px}
+.chev{color:var(--text-4);font-size:9px;width:10px}
+.sidx{font-weight:600;font-size:12.5px}
+.smeta{font-size:10.5px;color:var(--text-3)}
+.srow .spacer{flex:1}
+.link{color:var(--accent);font-size:10.5px;padding:0 6px;cursor:default}
+.files{background:var(--card);border-radius:8px;margin:0 8px 4px;overflow:hidden}
+.files .frow{padding:8px 10px;border-bottom:1px solid var(--hairline)}
+.files .frow:last-child{border-bottom:0}
+.bottom{flex:none;background:var(--window);border-top:1px solid var(--hairline);padding:10px 18px 12px;display:flex;flex-direction:column;gap:6px}
+.brow{display:flex;align-items:center;gap:10px}
+.blabel{font-size:11.5px;font-weight:600;color:var(--text-2);width:56px}
+.ptrack{flex:1;height:8px;border-radius:4px;background:var(--line);overflow:hidden;position:relative}
+.pfill{height:100%;width:0%;background:var(--accent);border-radius:4px}
+.pct{font-size:10.5px;color:var(--text-3);width:34px;text-align:right}
+.bdetail{font-size:10px;color:var(--text-3);margin-left:66px}
+.hidden{display:none!important}
+/* 设置弹窗 */
+.overlay{position:absolute;inset:44px 0 0 0;background:rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center}
+.settings{width:820px;height:560px;background:var(--bg);border-radius:12px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.35);display:flex;flex-direction:column}
+.st-title{height:40px;flex:none;background:var(--window);border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;position:relative}
+.st-body{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.st-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.themes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.theme{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card)}
+.theme.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(10,132,255,.15)}
+.pv{height:64px;border-radius:6px;position:relative;overflow:hidden;margin-bottom:7px}
+.pv .pdot{position:absolute;left:6px;top:6px;display:flex;gap:3px}
+.pv .pdot i{width:4px;height:4px;border-radius:50%;background:#FF5F57}
+.pv .pdot i:nth-child(2){background:#FEBC2E}.pv .pdot i:nth-child(3){background:#28C840}
+.pv .pbar{position:absolute;left:8px;top:22px;height:4px;width:46%;border-radius:2px;background:#0A84FF}
+.pv .pbar2{position:absolute;left:8px;top:32px;height:4px;width:30%;border-radius:2px;background:#D9D9DF}
+.tname{font-size:11px;font-weight:600}.tsub{font-size:9.5px;color:var(--text-3);margin-top:2px}
+.kv{display:flex;justify-content:space-between;font-size:11px;padding:5px 0;color:var(--text-2)}
+.kv span:first-child{color:var(--text-3)}
+.term{background:#FAFAFC;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-family:ui-monospace,Menlo,monospace;font-size:9.5px;color:var(--text-2);line-height:1.6}
+.st-actions{display:flex;gap:8px;margin-top:10px}
+.about{display:flex;align-items:center;gap:12px;padding:14px}
+.icon{width:44px;height:44px;border-radius:11px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:19px}
+</style></head>
+<body>
+<div class="window">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>简单刻录</div>
+
+  <div class="main">
+    <div class="topbar">
+      <span class="app-name">简单刻录</span><span class="caption">三端可读的多会话光盘 · 独立会话 · 按会话导出</span>
+      <span class="spacer"></span>
+      <button class="btn gear" onclick="document.getElementById('ov').classList.remove('hidden')">
+        <span style="font-size:13px">⚙</span> 设置
+      </button>
+    </div>
+
+    <div class="cols">
+      <div class="col">
+        <!-- 状态卡：从左下角搬到刻录选项上面 -->
+        <div class="card state-card">
+          <div class="state-top"><span class="dot"></span><span class="state-title">可追加</span><span class="state-media">DVD-R</span></div>
+          <div class="state-detail">已有数据 · 新文件作为新会话追加，原有文件保留</div>
+          <div class="bar"><i></i></div>
+          <div class="state-cap">4.2 GB 可用 / 4.4 GB</div>
+          <div class="state-rows">
+            <div>会话<b>20 个 · 165.7 MB</b></div>
+            <div>驱动器<b>外置 · disk5</b></div>
+            <div>上次写入<b>11:29 成功</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title" style="margin-bottom:12px">刻录选项</div>
+          <div class="opt-row" style="margin-top:0"><span style="width:28px;color:var(--text-3)">速度</span><div class="field" style="width:92px">自动</div></div>
+          <div class="opt-row"><span class="box"></span>SHA-256 清单</div>
+          <div class="opt-row"><span class="box on"></span>写后校验</div>
+          <div class="opt-row"><span class="box on"></span>写完后弹出光盘</div>
+        </div>
+
+        <div class="card log-card">
+          <div class="log-head"><span class="card-title">日志</span><span class="spacer"></span><span class="link">打开日志</span></div>
+          <div class="log-body"><div class="empty">暂无日志</div></div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="card">
+          <div class="card-head"><span class="card-title">新增文件</span><span class="caption">还没有文件</span><span class="spacer"></span><span class="link">清空</span></div>
+          <div class="import-zone"><div class="import-inner"><div class="plus">＋</div><div class="import-tip"><b>点击导入</b>，或把文件拖到这里</div></div></div>
+        </div>
+
+        <div class="card sess-card">
+          <div class="sess-head"><span class="card-title">光盘上的会话</span><span class="caption">20 个会话 · 115 个文件</span><span class="spacer"></span><button class="btn ghost" disabled>导出所选文件</button></div>
+          <div class="sess-list">
+            <div class="sblock expanded">
+              <div class="srow"><span class="chev">▾</span><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件 · 2 MB</span><span class="spacer"></span>
+                <span class="link">全选</span><span class="link">清空</span><span class="link">导出本会话</span></div>
+              <div class="files">
+                <div class="frow"><span class="box"></span><span class="badge">BIN</span><span class="fname">.DS_Store</span><span class="fsize">6 KB</span></div>
+                <div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb69a730417d89b9f6d3c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+                <div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">bc8a1044c519edd07236d0401bb28855.jpg</span><span class="fsize">996 KB</span></div>
+              </div>
+            </div>
+            <div class="sblock"><div class="srow"><span class="chev">▸</span><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件 · 364 KB</span><span class="spacer"></span><span class="link">全选</span><span class="link">清空</span><span class="link">导出本会话</span></div></div>
+            <div class="sblock"><div class="srow"><span class="chev">▸</span><span class="sidx">会话 18</span><span class="smeta">11:02 · 9 个文件 · 362 KB</span><span class="spacer"></span><span class="link">全选</span><span class="link">清空</span><span class="link">导出本会话</span></div></div>
+            <div class="sblock"><div class="srow"><span class="chev">▸</span><span class="sidx">会话 17</span><span class="smeta">10:57 · 9 个文件 · 362 KB</span><span class="spacer"></span><span class="link">全选</span><span class="link">清空</span><span class="link">导出本会话</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="brow"><span class="blabel">就绪</span><div class="ptrack"><div class="pfill"></div></div><span class="pct">0%</span><button class="btn primary">追加文件</button></div>
+    <div class="bdetail">底栏进度条常显；没有导入 / 刻录 / 导出时是灰色空轨道，只有进行中才动画。</div>
+  </div>
+
+  <!-- 设置：独立页面/弹窗 -->
+  <div class="overlay hidden" id="ov">
+    <div class="settings">
+      <div class="st-title"><div class="lights"><i></i><i></i><i></i></div>设置</div>
+      <div class="st-body">
+        <div class="card">
+          <div class="card-head"><span class="card-title">外观</span></div>
+          <div class="themes">
+            <div class="theme sel"><div class="pv" style="background:#F7F7FA"><div class="pdot"><i></i><i></i><i></i></div><div class="pbar"></div><div class="pbar2"></div></div><div class="tname">素白</div><div class="tsub">系统浅色 · 素净</div></div>
+            <div class="theme"><div class="pv" style="background:#17171A"><div class="pdot"><i></i><i></i><i></i></div><div class="pbar"></div><div class="pbar2"></div></div><div class="tname">曜石</div><div class="tsub">系统深色 · 素净</div></div>
+            <div class="theme"><div class="pv" style="background:linear-gradient(135deg,#E9F1FF,#FFF0E4)"><div class="pdot"><i></i><i></i><i></i></div><div class="pbar"></div><div class="pbar2"></div></div><div class="tname">极光</div><div class="tsub">渐变玻璃 · 日间</div></div>
+            <div class="theme"><div class="pv" style="background:linear-gradient(135deg,#141527,#24161E)"><div class="pdot"><i></i><i></i><i></i></div><div class="pbar"></div><div class="pbar2"></div></div><div class="tname">星云</div><div class="tsub">渐变玻璃 · 夜间</div></div>
+          </div>
+        </div>
+        <div class="st-row">
+          <div class="card">
+            <div class="card-head"><span class="card-title">光驱与诊断</span></div>
+            <div class="kv"><span>光驱</span><span>外置驱动器 · disk5</span></div>
+            <div class="kv"><span>介质</span><span>DVD-R · 20 个会话 · 可追加</span></div>
+            <div class="term">[11:29:02] 写入成功：会话 20，3 个文件，2 MB<br>[11:29:01] 校验通过<br>[11:28:40] 刻录中：写入数据（92%）</div>
+            <div class="st-actions"><button class="btn ghost">运行诊断</button><button class="btn ghost">打开日志文件</button></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">权限与文件</span></div>
+            <div class="kv"><span>可移除宗卷访问</span><span style="color:var(--success)">已允许</span></div>
+            <div class="kv"><span>管理员权限</span><span>不需要</span></div>
+            <div class="kv"><span>同名文件</span><span>自动重命名</span></div>
+          </div>
+        </div>
+        <div class="card about">
+          <div class="icon">刻</div>
+          <div><div style="font-size:13px;font-weight:700">简单刻录 <span class="caption">2.0.7</span></div><div class="tsub">三端可读的多会话光盘 · 独立会话 · 按会话导出</div></div>
+          <div class="spacer" style="flex:1"></div>
+          <button class="btn ghost">更新日志</button><button class="btn ghost">问题反馈</button><button class="btn ghost">MIT License</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const q=new URLSearchParams(location.search);
+if(q.get('m')==='settings'){document.getElementById('ov').classList.remove('hidden');}
+</script>
+</body></html>
