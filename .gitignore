@@ -4,3 +4,8 @@ dist/
 .vs/
 *.user
 .DS_Store
+tokens.md
+# 本地凭证，绝不入库
+github_pat_*
+*.pat
+.tmp/
