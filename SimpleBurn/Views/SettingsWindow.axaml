@@ -79,11 +79,11 @@
           </StackPanel>
 
           <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*" Margin="0,12,0,0">
-            <Border Grid.Row="0" Background="{DynamicResource FieldBg}" CornerRadius="8" Padding="12,10">
+            <Border x:Name="DiagSummaryBox" Grid.Row="0" Background="{DynamicResource FieldBg}" CornerRadius="8" Padding="12,10">
               <SelectableTextBlock x:Name="DiagSummary" FontSize="10.8" LineHeight="19"
                                    Text="正在收集诊断信息…" TextWrapping="Wrap" />
             </Border>
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+            <Grid x:Name="DiagHintRow" Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
               <TextBlock Grid.Column="0" Classes="caption" FontSize="10" VerticalAlignment="Center"
                          Text="详细报告包含系统组件、驱动命令输出与权限检查，仅在需要反馈问题时展开。" TextWrapping="Wrap" />
               <Button Grid.Column="1" x:Name="BtnDetailToggle" Classes="secondary" Content="展开详细信息" FontSize="10.5"

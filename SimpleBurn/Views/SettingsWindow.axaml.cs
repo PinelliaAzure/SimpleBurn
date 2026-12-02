@@ -35,6 +35,8 @@ public partial class SettingsWindow : Window
         if (DiagReport is null || BtnDetailToggle is null) return;
         bool expand = !DiagReport.IsVisible;
         DiagReport.IsVisible = expand;
+        if (DiagSummaryBox is not null) DiagSummaryBox.IsVisible = !expand;
+        if (DiagHintRow is not null) DiagHintRow.IsVisible = !expand;
         BtnDetailToggle.Content = expand ? "收起详细信息" : "展开详细信息";
     }
 
