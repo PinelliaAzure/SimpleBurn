@@ -135,6 +135,36 @@ public partial class MainWindow : Window
         if (sender is Button { Tag: SessionView view }) view.SelectAll(true);
     }
 
+    /// <summary>
+    /// 跨平台「选择文件夹」：macOS 走原生 NSOpenPanel；Linux/Windows 走 Avalonia StorageProvider
+    /// （麒麟上直接调 objc 会抛 DllNotFound 被吞掉，表现成"点了没反应"）。
+    /// </summary>
+    private async Task<List<string>> PickFolderAsync(string title)
+    {
+        if (PlatformHelper.IsMacOS) return MacOpenPanel.PickFolder(title, "导出");
+
+        var result = new List<string>();
+        try
+        {
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = title,
+                AllowMultiple = false,
+            });
+            foreach (var folder in folders)
+            {
+                string? path = folder.TryGetLocalPath();
+                if (!string.IsNullOrEmpty(path)) result.Add(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"选择文件夹失败：{ex.Message}");
+            Vm.LogText = $"选择文件夹失败：{ex.Message}";
+        }
+        return result;
+    }
+
     private void OnClearSessionClick(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: SessionView view }) view.SelectAll(false);
@@ -142,7 +172,7 @@ public partial class MainWindow : Window
 
     private async void OnExportSelectedFilesClick(object? sender, RoutedEventArgs e)
     {
-        var picked = MacOpenPanel.PickFolder("导出所有会话中选中的文件到文件夹", "导出");
+        var picked = await PickFolderAsync("导出所有会话中选中的文件到文件夹");
         if (picked.Count == 0) return;
         await Vm.ExportSelectedFilesAsync(picked[0]);
     }
@@ -155,7 +185,7 @@ public partial class MainWindow : Window
     private async void OnExportEarlierSessionClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: SessionView view }) return;
-        var picked = MacOpenPanel.PickFolder($"导出会话 {view.Index}（{view.VolumeLabel}）到文件夹", "导出");
+        var picked = await PickFolderAsync($"导出会话 {view.Index}（{view.VolumeLabel}）到文件夹");
         if (picked.Count == 0) return;
         await Vm.ExportWholeSessionAsync(view, picked[0]);
     }
@@ -300,13 +330,9 @@ public partial class MainWindow : Window
 
     private async void OnExportRecentClick(object? sender, RoutedEventArgs e)
     {
-        string? target = null;
-        if (PlatformHelper.IsMacOS)
-        {
-            var picked = MacOpenPanel.PickFolder("导出最近会话到文件夹", "导出");
-            if (picked.Count > 0) target = picked[0];
-        }
-        if (target is null) return;
+        var picked = await PickFolderAsync("导出最近会话到文件夹");
+        if (picked.Count == 0) return;
+        string target = picked[0];
         await Vm.ExportRecentAsync(target);
     }
 
