@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 using System.Linq;
 using System.Text.Json;
@@ -168,6 +169,113 @@ public static class IsoSessionReader
             }
         }
         return written;
+    }
+
+    /// <summary>把盘上某个会话的文件哈希，与期望清单（相对路径 → 大写十六进制）逐条比对。</summary>
+    public static VerificationResult VerifySession(string rawDevice, int sessionStart,
+        IReadOnlyDictionary<string, string> expected, Action<string>? log = null)
+    {
+        FileStream? opened = null;
+        for (int attempt = 0; attempt < 20 && opened is null; attempt++)
+        {
+            try
+            {
+                opened = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                    256 * 1024, FileOptions.None);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or IOException && attempt < 19)
+            {
+                Thread.Sleep(300);
+            }
+        }
+        using FileStream stream = opened
+            ?? throw new FileNotFoundException($"光盘设备暂不可读：{rawDevice}");
+        var volume = ReadVolume(stream, sessionStart)
+                     ?? throw new InvalidOperationException("无法识别新会话的卷结构，无法校验 SHA-256。");
+        int baseOffset = volume.RootLba < sessionStart ? sessionStart : 0;
+        var queue = new Queue<(int Lba, int Size, string Rel)>();
+        queue.Enqueue((volume.RootLba + baseOffset, Math.Max(volume.RootSize, SectorSize), string.Empty));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failures = new List<string>();
+        int matched = 0, mismatched = 0, checkedFiles = 0;
+
+        while (queue.Count > 0 && checkedFiles < MaxFiles)
+        {
+            var (lba, size, rel) = queue.Dequeue();
+            int sectorCount = Math.Clamp((size + SectorSize - 1) / SectorSize, 1, MaxDirectoryBytes / SectorSize);
+            byte[] data;
+            try { data = ReadSectors(stream, lba, sectorCount); }
+            catch { continue; }
+
+            foreach (var record in ParseDirectory(data, volume.Joliet))
+            {
+                if (checkedFiles >= MaxFiles) break;
+                string name = Sanitize(record.Name);
+                if (name.Length == 0) continue;
+                string childRel = rel.Length == 0 ? name : rel + "/" + name;
+
+                if (record.IsDirectory)
+                {
+                    queue.Enqueue((record.Lba + baseOffset, Math.Max(record.Size, SectorSize), childRel));
+                    continue;
+                }
+
+                if (!expected.TryGetValue(childRel, out string? want)) continue;
+                seen.Add(childRel);
+                checkedFiles++;
+
+                try
+                {
+                    string got = HashRange(stream, record.Lba + baseOffset, record.Size);
+                    if (string.Equals(got, want, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched++;
+                        log?.Invoke($"校验通过：{childRel}");
+                    }
+                    else
+                    {
+                        mismatched++;
+                        failures.Add($"内容不一致：{childRel}");
+                        log?.Invoke($"校验失败：{childRel}（清单 {want[..12]}…，盘上 {got[..12]}…）");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException)
+                {
+                    mismatched++;
+                    failures.Add($"读取失败：{childRel}（{ex.Message}）");
+                    log?.Invoke($"校验失败：{childRel} 读取异常：{ex.Message}");
+                }
+            }
+        }
+
+        var missing = expected.Keys.Where(k => !seen.Contains(k)).ToList();
+        failures.AddRange(missing.Select(k => $"盘上缺少文件：{k}"));
+        return new VerificationResult(matched, missing.Count, mismatched, failures);
+    }
+
+    private static string HashRange(FileStream src, int startLba, long size)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        src.Seek((long)startLba * SectorSize, SeekOrigin.Begin);
+        byte[] buffer = new byte[1 << 20];
+        long padded = (size + SectorSize - 1) / SectorSize * SectorSize;
+        long remaining = padded;
+        long left = size;
+        while (remaining > 0)
+        {
+            int want = (int)Math.Min(buffer.Length, remaining);
+            int read = src.Read(buffer, 0, want);
+            if (read <= 0) break;
+            remaining -= read;
+            int use = (int)Math.Min(read, left);
+            if (use > 0) { hash.AppendData(buffer, 0, use); left -= use; }
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    public sealed record VerificationResult(int Matched, int Missing, int Mismatched, IReadOnlyList<string> Failures)
+    {
+        public bool Passed => Mismatched == 0 && Missing == 0;
     }
 
     private static void CopyFileRange(FileStream src, int startLba, long size, string dest, Action<long>? onBytes = null)

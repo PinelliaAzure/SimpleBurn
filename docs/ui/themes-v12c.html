@@ -1,0 +1,403 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>简单刻录 · 十套外观方案</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;background:#C9CBD3;font-family:-apple-system,"PingFang SC","Helvetica Neue",Arial,sans-serif}
+.page{padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:18px;width:1440px}
+.item{display:flex;flex-direction:column;gap:8px}
+.cap{display:flex;align-items:baseline;gap:8px;padding-left:2px}
+.cap b{font-size:13.5px}.cap span{font-size:10.5px;color:#55575E}
+.win{height:470px;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 14px 40px rgba(20,20,40,.22)}
+.tb{height:30px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;position:relative}
+.tb .dot3{position:absolute;left:10px;top:9px;display:flex;gap:5px}.tb .dot3 i{width:9px;height:9px;border-radius:50%;display:block}
+.tb .dot3 i:nth-child(1){background:#FF5F57}.tb .dot3 i:nth-child(2){background:#FEBC2E}.tb .dot3 i:nth-child(3){background:#28C840}
+.body{flex:1;display:flex;gap:10px;padding:10px 12px;min-height:0}
+.col{display:flex;flex-direction:column;gap:8px;min-height:0}
+.left{width:38%}.right{flex:1}
+.card{border-radius:10px;padding:10px}
+.t{font-size:11px;font-weight:600;margin-bottom:7px}
+.st{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;display:block}
+.meta{font-size:9.5px;margin-top:3px}
+.bar{height:4px;border-radius:2px;margin:7px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;width:6%}
+.cap2{font-size:9px}
+.three{display:flex;justify-content:space-between;font-size:9px;margin-top:6px;padding-top:6px}
+.row{display:flex;align-items:center;gap:6px;font-size:10px;margin-top:6px}
+.box{width:11px;height:11px;border-radius:3px;border:1px solid;flex:none}
+.box.on{position:relative}
+.box.on:after{content:"";position:absolute;left:3px;top:1px;width:3px;height:6px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.drop{border:1.2px dashed;border-radius:9px;height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;margin-top:7px}
+.plus{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px}
+.frow{display:flex;align-items:center;gap:7px;font-size:10px;padding:5px 4px}
+.badge{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:7px;font-weight:700;flex:none}
+.fname{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fsize{font-size:9px}
+.srow{display:flex;align-items:center;gap:6px;font-size:10px;padding:6px 4px}
+.sidx{font-weight:600}.smeta{font-size:9px}.sp{flex:1}.link{font-size:9px}
+.files{margin:2px 0 4px;border-radius:7px;overflow:hidden}
+.foot{height:30px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:9.5px}
+.ptrack{flex:1;height:6px;border-radius:3px;overflow:hidden}
+.pfill{height:100%;width:0%}
+.btnb{font-size:9.5px;padding:4px 10px;border-radius:6px;font-weight:600}
+/* H 炫彩额外：卡片高光描边 */
+.H .card{position:relative}
+.H .card:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(120deg,rgba(255,255,255,.35),rgba(255,255,255,0) 40%,rgba(255,255,255,.18));opacity:.55}
+.win.A{color:#1C1C1E;background:#F6F6F8}
+.A .tb{background:#FFFFFF;border-bottom:1px solid #E6E6EB;color:#1C1C1E}
+.A .card{background:#FFFFFF;border:1px solid #E6E6EB;box-shadow:none;border-radius:10px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.A .t,.A .st,.A .sidx{color:#1C1C1E}
+.A .meta,.A .cap2,.A .smeta,.A .fsize,.A .link,.A .three{color:#8E8E93}
+.A .dot{background:#2FB35F;box-shadow:0 0 8px #2FB35F66}
+.A .bar{background:#ECECF0}
+.A .bar i,.A .pfill{background:#007AFF}
+.A .ptrack{background:#ECECF0}
+.A .drop{border-color:#BFD4F2;background:#F8FBFF;color:#0A6FD8}
+.A .plus{border:1px solid #BFD4F2;color:#0A6FD8;background:#F8FBFF}
+.A .badge{background:#F0F0F3;color:#007AFF}
+.A .files{background:#FFFFFF}
+.A .files .frow{border-bottom:1px solid #F1F1F4}
+.A .foot{background:#FFFFFF;border-top:1px solid #E6E6EB;color:#8E8E93}
+.A .btnb{background:#007AFF;color:#fff;box-shadow:0 2px 8px #007AFF44}
+.A .box{border-color:#B8B8C0}
+.A .box.on{background:#007AFF;border-color:#007AFF}
+.A .three{border-top:1px solid #F1F1F4}
+.win.B{color:#4A3826;background:#F3EADF}
+.B .tb{background:#FBF5EC;border-bottom:1px solid #E7D9C8;color:#5B4632}
+.B .card{background:#FFFDF9;border:1px solid transparent;box-shadow:0 2px 10px rgba(120,86,50,.10);border-radius:14px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.B .t,.B .st,.B .sidx{color:#4A3826}
+.B .meta,.B .cap2,.B .smeta,.B .fsize,.B .link,.B .three{color:#9A8468}
+.B .dot{background:#C98A3C;box-shadow:0 0 8px #C98A3C66}
+.B .bar{background:#EFE4D4}
+.B .bar i,.B .pfill{background:#C2703D}
+.B .ptrack{background:#EFE4D4}
+.B .drop{border-color:#D9BE9A;background:#FCF7EF;color:#B4692F}
+.B .plus{border:1px solid #D9BE9A;color:#B4692F;background:#FCF7EF}
+.B .badge{background:#F5E8D5;color:#B4692F}
+.B .files{background:#FFFDF9}
+.B .files .frow{border-bottom:1px solid #F3EADF}
+.B .foot{background:#FAF2E7;border-top:1px solid #E7D9C8;color:#9A8468}
+.B .btnb{background:#C2703D;color:#fff;box-shadow:0 2px 8px #C2703D44}
+.B .box{border-color:#C9B79C}
+.B .box.on{background:#C2703D;border-color:#C2703D}
+.B .three{border-top:1px solid #F3EADF}
+.win.C{color:#22243A;background:linear-gradient(135deg,#DCE9FF 0%,#F2E4FB 45%,#FFF0E4 100%)}
+.C .tb{background:rgba(255,255,255,.55);border-bottom:1px solid rgba(255,255,255,.6);color:#3A3F5C}
+.C .card{background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.75);box-shadow:0 10px 26px rgba(96,110,190,.18);border-radius:13px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.C .t,.C .st,.C .sidx{color:#22243A}
+.C .meta,.C .cap2,.C .smeta,.C .fsize,.C .link,.C .three{color:#6E7390}
+.C .dot{background:#34C759;box-shadow:0 0 8px #34C75966}
+.C .bar{background:rgba(255,255,255,.7)}
+.C .bar i,.C .pfill{background:linear-gradient(90deg,#3D8BFF,#8A5CFF 60%,#FF6FA8)}
+.C .ptrack{background:rgba(255,255,255,.7)}
+.C .drop{border-color:rgba(108,92,231,.55);background:rgba(255,255,255,.45);color:#5B4BE0}
+.C .plus{border:1px solid rgba(108,92,231,.55);color:#5B4BE0;background:rgba(255,255,255,.45)}
+.C .badge{background:rgba(255,255,255,.75);color:#5B4BE0}
+.C .files{background:rgba(255,255,255,.62)}
+.C .files .frow{border-bottom:1px solid rgba(110,115,144,.18)}
+.C .foot{background:rgba(255,255,255,.5);border-top:1px solid rgba(255,255,255,.7);color:#6E7390}
+.C .btnb{background:linear-gradient(90deg,#3D8BFF,#7C5CFF);color:#fff;box-shadow:0 2px 8px #6C5CE744}
+.C .box{border-color:#A9AECB}
+.C .box.on{background:#6C5CE7;border-color:#6C5CE7}
+.C .three{border-top:1px solid rgba(110,115,144,.18)}
+.win.D{color:#E8F2FF;background:radial-gradient(700px 420px at 85% -10%,rgba(34,211,238,.18),transparent 60%),#0B0F1A}
+.D .tb{background:#0E1524;border-bottom:1px solid #1B2538;color:#E6F0FF}
+.D .card{background:#121A2B;border:1px solid #1E2A42;box-shadow:0 0 0 1px rgba(34,211,238,.04),0 8px 24px rgba(0,0,0,.5);border-radius:13px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.D .t,.D .st,.D .sidx{color:#E8F2FF}
+.D .meta,.D .cap2,.D .smeta,.D .fsize,.D .link,.D .three{color:#7C8BA6}
+.D .dot{background:#22D3EE;box-shadow:0 0 8px #22D3EE66}
+.D .bar{background:#1B2538}
+.D .bar i,.D .pfill{background:linear-gradient(90deg,#22D3EE,#A855F7)}
+.D .ptrack{background:#1B2538}
+.D .drop{border-color:rgba(34,211,238,.45);background:rgba(34,211,238,.05);color:#7DE3F4}
+.D .plus{border:1px solid rgba(34,211,238,.45);color:#7DE3F4;background:rgba(34,211,238,.05)}
+.D .badge{background:#182338;color:#7DE3F4}
+.D .files{background:#121A2B}
+.D .files .frow{border-bottom:1px solid #1A2438}
+.D .foot{background:#0E1524;border-top:1px solid #1B2538;color:#7C8BA6}
+.D .btnb{background:linear-gradient(90deg,#22D3EE,#7C5CFF);color:#04121A;box-shadow:0 2px 8px #22D3EE44}
+.D .box{border-color:#3A4A66}
+.D .box.on{background:#22D3EE;border-color:#22D3EE}
+.D .three{border-top:1px solid #1A2438}
+.win.E{color:#DCEFE7;background:#0C1412}
+.E .tb{background:#101B18;border-bottom:1px solid #1C2B27;color:#DCEDE6}
+.E .card{background:#12201C;border:1px solid #1E312B;box-shadow:0 8px 22px rgba(0,0,0,.45);border-radius:12px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.E .t,.E .st,.E .sidx{color:#DCEFE7}
+.E .meta,.E .cap2,.E .smeta,.E .fsize,.E .link,.E .three{color:#7FA093}
+.E .dot{background:#3DDC97;box-shadow:0 0 8px #3DDC9766}
+.E .bar{background:#1B2C26}
+.E .bar i,.E .pfill{background:linear-gradient(90deg,#3DDC97,#B7F7D8)}
+.E .ptrack{background:#1B2C26}
+.E .drop{border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.06);color:#8FF0C2}
+.E .plus{border:1px solid rgba(61,220,151,.4);color:#8FF0C2;background:rgba(61,220,151,.06)}
+.E .badge{background:#172A24;color:#8FF0C2}
+.E .files{background:#12201C}
+.E .files .frow{border-bottom:1px solid #182A24}
+.E .foot{background:#101B18;border-top:1px solid #1C2B27;color:#7FA093}
+.E .btnb{background:linear-gradient(90deg,#3DDC97,#9BE7C4);color:#06231A;box-shadow:0 2px 8px #3DDC9744}
+.E .box{border-color:#2E4A40}
+.E .box.on{background:#3DDC97;border-color:#3DDC97}
+.E .three{border-top:1px solid #182A24}
+.win.F{color:#5A2E42;background:linear-gradient(160deg,#FFF5F7,#FDE9F0 60%,#F7E6FA)}
+.F .tb{background:rgba(255,255,255,.7);border-bottom:1px solid rgba(240,200,220,.5);color:#6E3B52}
+.F .card{background:rgba(255,255,255,.72);border:1px solid rgba(255,255,255,.9);box-shadow:0 8px 22px rgba(214,120,160,.16);border-radius:14px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.F .t,.F .st,.F .sidx{color:#5A2E42}
+.F .meta,.F .cap2,.F .smeta,.F .fsize,.F .link,.F .three{color:#A6798C}
+.F .dot{background:#E0567F;box-shadow:0 0 8px #E0567F66}
+.F .bar{background:rgba(255,255,255,.8)}
+.F .bar i,.F .pfill{background:linear-gradient(90deg,#E0567F,#FF9AB5)}
+.F .ptrack{background:rgba(255,255,255,.8)}
+.F .drop{border-color:rgba(224,86,127,.45);background:rgba(255,255,255,.6);color:#C23F6B}
+.F .plus{border:1px solid rgba(224,86,127,.45);color:#C23F6B;background:rgba(255,255,255,.6)}
+.F .badge{background:rgba(255,255,255,.85);color:#C23F6B}
+.F .files{background:rgba(255,255,255,.72)}
+.F .files .frow{border-bottom:1px solid rgba(230,180,200,.4)}
+.F .foot{background:rgba(255,255,255,.65);border-top:1px solid rgba(240,200,220,.6);color:#A6798C}
+.F .btnb{background:linear-gradient(90deg,#E0567F,#FF9AB5);color:#fff;box-shadow:0 2px 8px #E0567F44}
+.F .box{border-color:#D9B4C4}
+.F .box.on{background:#E0567F;border-color:#E0567F}
+.F .three{border-top:1px solid rgba(230,180,200,.4)}
+.win.G{color:#D8F6F9;background:linear-gradient(160deg,#062A3A 0%,#0A3E4C 50%,#0B2233 100%)}
+.G .tb{background:rgba(8,45,60,.75);border-bottom:1px solid rgba(120,220,230,.18);color:#CFF7FA}
+.G .card{background:rgba(10,60,74,.62);border:1px solid rgba(120,220,230,.22);box-shadow:0 12px 30px rgba(0,20,30,.45);border-radius:14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.G .t,.G .st,.G .sidx{color:#D8F6F9}
+.G .meta,.G .cap2,.G .smeta,.G .fsize,.G .link,.G .three{color:#7FB6C2}
+.G .dot{background:#3ED2C9;box-shadow:0 0 8px #3ED2C966}
+.G .bar{background:rgba(255,255,255,.12)}
+.G .bar i,.G .pfill{background:linear-gradient(90deg,#3ED2C9,#6FE7FF)}
+.G .ptrack{background:rgba(255,255,255,.12)}
+.G .drop{border-color:rgba(110,231,255,.5);background:rgba(110,231,255,.08);color:#9CF0FF}
+.G .plus{border:1px solid rgba(110,231,255,.5);color:#9CF0FF;background:rgba(110,231,255,.08)}
+.G .badge{background:rgba(255,255,255,.10);color:#9CF0FF}
+.G .files{background:rgba(10,60,74,.62)}
+.G .files .frow{border-bottom:1px solid rgba(120,220,230,.18)}
+.G .foot{background:rgba(6,36,48,.7);border-top:1px solid rgba(120,220,230,.2);color:#7FB6C2}
+.G .btnb{background:linear-gradient(90deg,#3ED2C9,#6FE7FF);color:#04252E;box-shadow:0 2px 8px #3ED2C944}
+.G .box{border-color:#3A6A76}
+.G .box.on{background:#3ED2C9;border-color:#3ED2C9}
+.G .three{border-top:1px solid rgba(120,220,230,.18)}
+.win.H{color:#FFFFFF;background:linear-gradient(135deg,#FF3D9A 0%,#7B4BFF 34%,#17CBE0 66%,#FFC23D 100%)}
+.H .tb{background:rgba(255,255,255,.28);border-bottom:1px solid rgba(255,255,255,.35);color:#FFFFFF}
+.H .card{background:rgba(28,12,52,.30);border:1px solid rgba(255,255,255,.5);box-shadow:0 16px 44px rgba(40,0,80,.45), inset 0 1px 0 rgba(255,255,255,.35);border-radius:16px;backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35)}
+.H .t,.H .st,.H .sidx{color:#FFFFFF}
+.H .meta,.H .cap2,.H .smeta,.H .fsize,.H .link,.H .three{color:rgba(255,255,255,.78)}
+.H .dot{background:#7CFFD4;box-shadow:0 0 8px #7CFFD466}
+.H .bar{background:rgba(255,255,255,.28)}
+.H .bar i,.H .pfill{background:linear-gradient(90deg,#FFE45C,#FF8AD8 45%,#5CE1FF 80%,#7CFFD4)}
+.H .ptrack{background:rgba(255,255,255,.28)}
+.H .drop{border-color:rgba(255,255,255,.7);background:rgba(255,255,255,.16);color:#FFFFFF}
+.H .plus{border:1px solid rgba(255,255,255,.7);color:#FFFFFF;background:rgba(255,255,255,.16)}
+.H .badge{background:rgba(255,255,255,.28);color:#FFFFFF}
+.H .files{background:rgba(255,255,255,.22)}
+.H .files .frow{border-bottom:1px solid rgba(255,255,255,.25)}
+.H .foot{background:rgba(255,255,255,.18);border-top:1px solid rgba(255,255,255,.25);color:rgba(255,255,255,.78)}
+.H .btnb{background:linear-gradient(90deg,#FFE45C,#FF8AD8 40%,#5CE1FF 75%,#7CFFD4);color:#2A0A46;box-shadow:0 2px 8px #FFE45C44}
+.H .box{border-color:rgba(255,255,255,.7)}
+.H .box.on{background:#FFE45C;border-color:#FFE45C}
+.H .three{border-top:1px solid rgba(255,255,255,.25)}
+.win.I{color:#33301F;background:#F5F2EA}
+.I .tb{background:#FBF8F1;border-bottom:1px solid #DDD6C6;color:#3A3629}
+.I .card{background:#FFFDF8;border:1px solid #DCD5C4;box-shadow:none;border-radius:6px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.I .t,.I .st,.I .sidx{color:#33301F}
+.I .meta,.I .cap2,.I .smeta,.I .fsize,.I .link,.I .three{color:#8A826B}
+.I .dot{background:#5B7042;box-shadow:0 0 8px #5B704266}
+.I .bar{background:#E7E1D2}
+.I .bar i,.I .pfill{background:#5B7042}
+.I .ptrack{background:#E7E1D2}
+.I .drop{border-color:#BFC8AC;background:#FAF7EE;color:#4C5F36}
+.I .plus{border:1px solid #BFC8AC;color:#4C5F36;background:#FAF7EE}
+.I .badge{background:#EFEADB;color:#4C5F36}
+.I .files{background:#FFFDF8}
+.I .files .frow{border-bottom:1px solid #E7E1D2}
+.I .foot{background:#F3EFE4;border-top:1px solid #DDD6C6;color:#8A826B}
+.I .btnb{background:#5B7042;color:#FFFFFF;box-shadow:0 2px 8px #5B704244}
+.I .box{border-color:#B9B29B}
+.I .box.on{background:#5B7042;border-color:#5B7042}
+.I .three{border-top:1px solid #E7E1D2}
+.win.J{color:#F4EAD0;background:radial-gradient(700px 500px at 50% -20%,rgba(212,175,55,.18),transparent 60%),#0A0A0B}
+.J .tb{background:#0E0E10;border-bottom:1px solid #262017;color:#F2E6C4}
+.J .card{background:#111114;border:1px solid rgba(212,175,55,.35);box-shadow:0 10px 30px rgba(0,0,0,.6), inset 0 1px 0 rgba(212,175,55,.18);border-radius:12px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.J .t,.J .st,.J .sidx{color:#F4EAD0}
+.J .meta,.J .cap2,.J .smeta,.J .fsize,.J .link,.J .three{color:#9C8A5E}
+.J .dot{background:#D4AF37;box-shadow:0 0 8px #D4AF3766}
+.J .bar{background:#241F16}
+.J .bar i,.J .pfill{background:linear-gradient(90deg,#B8860B,#F3D77B)}
+.J .ptrack{background:#241F16}
+.J .drop{border-color:rgba(212,175,55,.55);background:rgba(212,175,55,.06);color:#F3D77B}
+.J .plus{border:1px solid rgba(212,175,55,.55);color:#F3D77B;background:rgba(212,175,55,.06)}
+.J .badge{background:#1C1810;color:#F3D77B}
+.J .files{background:#111114}
+.J .files .frow{border-bottom:1px solid rgba(212,175,55,.16)}
+.J .foot{background:#0E0E10;border-top:1px solid #262017;color:#9C8A5E}
+.J .btnb{background:linear-gradient(90deg,#B8860B,#F3D77B);color:#1A1305;box-shadow:0 2px 8px #D4AF3744}
+.J .box{border-color:#5A4E30}
+.J .box.on{background:#D4AF37;border-color:#D4AF37}
+.J .three{border-top:1px solid rgba(212,175,55,.16)}</style></head><body><div class="page"><div class="item"><div class="cap"><b>方案 A · 素白</b><span>极简亮色 / 扁平单色 / 系统蓝</span></div><div class="win A"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 B · 暖沙</b><span>暖纸感 / 大圆角 / 陶土橙</span></div><div class="win B"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 C · 极光</b><span>渐变玻璃 / 彩色描边 / 光带按钮</span></div><div class="win C"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 D · 夜航</b><span>深色霓虹 / 冷光点缀 / 高对比</span></div><div class="win D"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 E · 墨玉</b><span>深墨绿 / 玉色点缀 / 安静</span></div><div class="win E"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 F · 樱花</b><span>浅粉 / 柔光 / 珊瑚点缀</span></div><div class="win F"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 G · 深海</b><span>蓝绿渐变 / 玻璃 / 水光</span></div><div class="win G"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 H · 炫彩</b><span>彩虹网格 / 强毛玻璃 / 最张扬</span></div><div class="win H"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 I · 素笺</b><span>编辑部纸感 / 细线 / 橄榄绿</span></div><div class="win I"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div>
+<div class="item"><div class="cap"><b>方案 J · 鎏金</b><span>黑金 / 细金线 / 高端</span></div><div class="win J"><div class="tb"><div class="dot3"><i></i><i></i><i></i></div>简单刻录</div>
+<div class="body"><div class="col left">
+  <div class="card"><div class="st"><span class="dot"></span>可追加<span class="sp"></span><span class="meta">DVD-R</span></div>
+    <div class="meta">已有数据 · 新文件作为新会话追加</div><div class="bar"><i></i></div><div class="cap2">4.2 GB 可用 / 4.4 GB</div>
+    <div class="three"><span>会话 21</span><span>disk5</span><span>11:29</span></div></div>
+  <div class="card"><div class="t">刻录选项</div><div class="row">速度 <span class="sp"></span><span class="meta">自动</span></div>
+    <div class="row"><span class="box"></span>SHA-256 清单</div><div class="row"><span class="box on"></span>写后校验</div></div>
+  <div class="card" style="flex:1"><div class="t">日志</div><div class="meta">暂无日志</div></div>
+</div><div class="col right">
+  <div class="card"><div class="t">新增文件</div><div class="drop"><div class="plus">＋</div>点击导入，或把文件拖到这里</div></div>
+  <div class="card" style="flex:1"><div class="t">光盘上的会话 <span class="cap2">21 个会话</span></div>
+    <div class="srow"><span class="sidx">会话 20</span><span class="smeta">11:29 · 3 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div>
+    <div class="files"><div class="frow"><span class="box"></span><span class="badge">JPG</span><span class="fname">8163e2cb…c4cb1b.jpg</span><span class="fsize">681 KB</span></div>
+    <div class="frow"><span class="box"></span><span class="badge">XLSX</span><span class="fname">办案数据_公益诉讼_全部.xlsx</span><span class="fsize">12 KB</span></div></div>
+    <div class="srow"><span class="sidx">会话 19</span><span class="smeta">11:05 · 1 个文件</span><span class="sp"></span><span class="link">导出本会话</span></div></div>
+</div></div>
+<div class="foot"><span>就绪</span><div class="ptrack"><div class="pfill"></div></div><span>0%</span><span class="btnb">追加文件</span></div></div></div></div></body></html>

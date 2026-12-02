@@ -148,6 +148,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 RunList(DiskUtil, $"unmount {block}");
             }
 
+            int writtenSessionStart = 0;
             if (isIsoBurn)
             {
                 // 4a. ISO 直烧：跳过整理，直接 growisofs -Z dev=image.iso。
@@ -206,6 +207,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     }
                     else
                     {
+                        string[] parts = cparm.Split(',');
+                        if (parts.Length == 2 && int.TryParse(parts[1], out int nextStart)) writtenSessionStart = nextStart;
                         await BurnIndependentWithRetryAsync(block, raw, isoPath, true, cparm, progress, sw, ct, request.Speed)
                             .ConfigureAwait(false);
                     }
@@ -221,8 +224,56 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 progress.Report(Stage(96, "校验通过", verdict, total, total, sw));
             }
 
+            // 7b. 自动 SHA-256 校验：把刚写入的会话从盘上读回来逐文件比对，
+            // 任何不一致都算写入失败，避免用户拿到一张"看着成功"的坏盘。
+            if (request.WriteSha256Manifest)
+            {
+                progress.Report(Stage(96, "校验内容", "从光盘读回并比对 SHA-256", total, total, sw));
+                AppLogger.Info("开始 SHA-256 自动校验：从光盘读回本会话文件逐条比对");
+                var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+                             .OrderBy(p => p, StringComparer.Ordinal))
+                {
+                    string rel = Path.GetRelativePath(staging, path).Replace('\\', '/');
+                    if (rel == "SHA256SUMS.txt") continue;
+                    using var fs = File.OpenRead(path);
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    expected[rel] = Convert.ToHexString(await sha.ComputeHashAsync(fs, ct).ConfigureAwait(false));
+                }
+
+                IsoSessionReader.VerificationResult? verified = null;
+                try
+                {
+                    verified = IsoSessionReader.VerifySession(raw, writtenSessionStart, expected,
+                        line => AppLogger.Info($"SHA-256 {line}"));
+                }
+                catch (Exception ex) when (ex is IOException or FileNotFoundException)
+                {
+                    AppLogger.Info($"SHA-256 自动校验跳过：光盘设备暂不可读（{ex.Message}）。写盘本身已成功回流，可稍后重新插盘再校验。");
+                }
+
+                var result = verified;
+                if (result is null)
+                {
+                    progress.Report(Stage(98, "已写入", "设备暂不可读，自动校验已跳过", total, total, sw));
+                    progress.Report(Stage(96, "收尾", "整理光盘", total, total, sw));
+                    succeeded = true;
+                    goto AfterVerify;
+                }
+                AppLogger.Info($"SHA-256 自动校验结果：通过 {result.Matched}，缺失 {result.Missing}，不一致 {result.Mismatched}");
+                if (!result.Passed)
+                {
+                    string summary = string.Join("；", result.Failures.Take(5));
+                    throw new InvalidOperationException(
+                        $"SHA-256 自动校验未通过（{result.Mismatched} 个不一致、{result.Missing} 个缺失）：{summary}" +
+                        " 数据可能没有正确写入，请换一张光盘重试。");
+                }
+                progress.Report(Stage(98, "校验通过", $"SHA-256 已逐文件比对（{result.Matched} 个）", total, total, sw));
+            }
+
             progress.Report(Stage(96, "收尾", "整理光盘", total, total, sw));
             succeeded = true;
+            AfterVerify:;
         }
         catch (OperationCanceledException)
         {

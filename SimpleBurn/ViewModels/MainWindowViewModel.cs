@@ -223,6 +223,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     /// <summary>设置页里展示的日志路径。</summary>
     public string LogPathText => AppLogger.CurrentLogPath;
 
+    public IReadOnlyList<ThemeOption> ThemeOptions { get; } = Enumerable.Range(0, Services.ThemeService.Palettes.Count)
+        .Select(i => new ThemeOption
+        {
+            Index = i,
+            Name = Services.ThemeService.Palettes[i].Name,
+            Desc = Services.ThemeService.Palettes[i].Desc,
+            Preview = Services.ThemeService.PreviewBrush(i),
+        })
+        .ToList();
+
     private int _selectedTheme;
     public int SelectedTheme
     {
@@ -1268,4 +1278,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     }
 
     private void Raise(string? name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+
+/// <summary>设置页里的一个外观选项。</summary>
+public sealed class ThemeOption
+{
+    public int Index { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string Desc { get; init; } = string.Empty;
+    public Avalonia.Media.Brush Preview { get; init; } = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Colors.Transparent);
 }

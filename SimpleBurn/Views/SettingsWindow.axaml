@@ -35,72 +35,22 @@
       <Border x:Name="AppearancePanel" Classes="card" VerticalAlignment="Stretch">
         <Grid RowDefinitions="Auto,*">
           <TextBlock Grid.Row="0" Classes="cardtitle" Text="外观" Margin="0,0,0,12" />
-          <WrapPanel Grid.Row="1" ItemWidth="156" VerticalAlignment="Top">
-            <Button Classes="theme" Tag="0" Click="OnThemeClick" Margin="0,0,8,8">
-              <StackPanel Spacing="6">
-                <Border Height="46" CornerRadius="7" ClipToBounds="True" Background="#FFFFFF" BorderBrush="#E3E3E8" BorderThickness="1">
-                  <StackPanel Margin="7,6" Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="3">
-                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                    </StackPanel>
-                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#C9D6EC" HorizontalAlignment="Left" />
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><ItemsControl ItemsSource="{Binding ThemeOptions}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><WrapPanel ItemWidth="126" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ThemeOption">
+                <Button Classes="theme" Tag="{Binding Index}" Click="OnThemeClick" Margin="0,0,8,8">
+                  <StackPanel Spacing="6">
+                    <Border Height="40" CornerRadius="7" ClipToBounds="True" Background="{Binding Preview}" />
+                    <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="Medium" />
+                    <TextBlock Text="{Binding Desc}" Classes="caption" FontSize="9" />
                   </StackPanel>
-                </Border>
-                <TextBlock Text="素白" FontSize="11.5" FontWeight="Medium" />
-              </StackPanel>
-            </Button>
-            <Button Classes="theme" Tag="1" Click="OnThemeClick" Margin="0,0,8,8">
-              <StackPanel Spacing="6">
-                <Border Height="46" CornerRadius="7" ClipToBounds="True" Background="#1E1E20">
-                  <StackPanel Margin="7,6" Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="3">
-                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                    </StackPanel>
-                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
-                  </StackPanel>
-                </Border>
-                <TextBlock Text="曜石" FontSize="11.5" FontWeight="Medium" />
-              </StackPanel>
-            </Button>
-            <Button Classes="theme" Tag="2" Click="OnThemeClick" Margin="0,0,8,8">
-              <StackPanel Spacing="6">
-                <Border Height="46" CornerRadius="7" ClipToBounds="True">
-                  <Border.Background>
-                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                      <GradientStop Color="#E9F1FF" Offset="0" />
-                      <GradientStop Color="#FFF0E4" Offset="1" />
-                    </LinearGradientBrush>
-                  </Border.Background>
-                  <StackPanel Margin="7,6" Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="3">
-                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                    </StackPanel>
-                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
-                  </StackPanel>
-                </Border>
-                <TextBlock Text="极光" FontSize="11.5" FontWeight="Medium" />
-              </StackPanel>
-            </Button>
-            <Button Classes="theme" Tag="3" Click="OnThemeClick" Margin="0,0,0,8">
-              <StackPanel Spacing="6">
-                <Border Height="46" CornerRadius="7" ClipToBounds="True">
-                  <Border.Background>
-                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                      <GradientStop Color="#141527" Offset="0" />
-                      <GradientStop Color="#24161E" Offset="1" />
-                    </LinearGradientBrush>
-                  </Border.Background>
-                  <StackPanel Margin="7,6" Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="3">
-                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                    </StackPanel>
-                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#A47BFF" HorizontalAlignment="Left" />
-                  </StackPanel>
-                </Border>
-                <TextBlock Text="星云" FontSize="11.5" FontWeight="Medium" />
-              </StackPanel>
-            </Button>
-          </WrapPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl></ScrollViewer>
         </Grid>
       </Border>
 
