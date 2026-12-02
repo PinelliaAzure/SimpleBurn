@@ -96,8 +96,8 @@
             <Grid RowDefinitions="Auto,Auto,*">
               <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
                 <TextBlock Grid.Column="0" Classes="cardtitle" Text="日志" VerticalAlignment="Center" />
-                <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="10.5"
-                        Content="打开日志" Click="OnOpenLogClick" />
+                <Button Grid.Column="2" Classes="secondary" Padding="9,2" FontSize="10.5"
+                        Content="打开日志文件" Click="OnOpenLogClick" />
               </Grid>
 
               <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="0,6,0,6"

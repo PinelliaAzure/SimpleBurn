@@ -108,7 +108,10 @@
       <Border x:Name="DiagnosticsPanel" Classes="card" VerticalAlignment="Stretch" IsVisible="False">
         <Grid RowDefinitions="Auto,Auto,*">
           <StackPanel Grid.Row="0" Spacing="10">
-            <TextBlock Classes="cardtitle" Text="诊断" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Classes="cardtitle" Text="诊断" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="secondary" Content="重新运行诊断" FontSize="10.5" Padding="9,2" Click="OnDoctorClick" />
+            </Grid>
             <Grid ColumnDefinitions="*,Auto">
               <StackPanel Spacing="2">
                 <TextBlock Text="驱动器" FontSize="12" />
@@ -123,7 +126,6 @@
               </StackPanel>
               <TextBlock Grid.Column="1" Classes="caption" Text="{Binding StatusTitle}" VerticalAlignment="Center" />
             </Grid>
-            <Button Classes="secondary" Content="重新运行诊断" FontSize="11.5" HorizontalAlignment="Left" Click="OnDoctorClick" />
           </StackPanel>
 
           <TextBox Grid.Row="2" x:Name="DiagReport"
