@@ -370,6 +370,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             "simpleburn_" + Guid.NewGuid().ToString("N")[..8]);
         var sw = Stopwatch.StartNew();
         bool mounted = false;
+        bool completed = false;
 
         var mkudffs = ResolveBundled("mkudffs", "/usr/sbin/mkudffs", "/sbin/mkudffs");
         var mount = ResolveTool("mount", "/bin/mount", "/usr/bin/mount");
@@ -412,13 +413,15 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             }, ct);
 
             progress.Report(Stage(98, "收尾", "写入元数据", copied, total, sw));
+            completed = true;
         }
         catch (OperationCanceledException) { throw; }
         finally
         {
             if (mounted)
                 await RunAsync(umount, new[] { mountPoint }, CancellationToken.None, ignoreFailure: true);
-            if (request.EjectAfterWrite)
+            // 只有真正写完才弹盘：中途失败/取消时把盘留在驱动器里，便于重试或检查。
+            if (completed && request.EjectAfterWrite)
                 await RunAsync(eject, new[] { device }, CancellationToken.None, ignoreFailure: true);
             CleanupMountPoint(mountPoint);
         }
@@ -471,6 +474,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         var sw = Stopwatch.StartNew();
         // 0 = 首会话（卷根在 LBA 28 附近）；追加时为新会话起点；-1 = 起点未知（合并回退模式）
         int writtenSessionStart = 0;
+        bool completed = false;
 
         try
         {
@@ -600,10 +604,12 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             }
 
             progress.Report(Stage(100, "完成", "光盘可安全取出", total, total, sw));
+            completed = true;
         }
         finally
         {
-            if (request.EjectAfterWrite && !isoDirect)
+            // 只有真正写完才弹盘：失败时留在驱动器里，不要边报错边把盘送出来。
+            if (completed && request.EjectAfterWrite && !isoDirect)
                 await RunAsync(ResolveTool("eject", "/usr/bin/eject", "/bin/eject"),
                     new[] { device }, CancellationToken.None, ignoreFailure: true).ConfigureAwait(false);
             TryDeleteDirectory(tempRoot);
