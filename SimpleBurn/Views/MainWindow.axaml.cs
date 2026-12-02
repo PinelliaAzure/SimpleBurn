@@ -42,13 +42,17 @@ public partial class MainWindow : Window
             TextOptions.SetTextRenderingMode(this, mode);
             AppLogger.Info($"文本渲染：{mode}（SIMPLEBURN_TEXT=gray|subpixel|alias|none 可覆盖）");
 
-            // 排查“字糊”：可临时指定系统里实际存在的中文字体族，如
-            // SIMPLEBURN_FONT="Noto Sans CJK SC" 或 "WenQuanYi Micro Hei"。
-            string? font = Environment.GetEnvironmentVariable("SIMPLEBURN_FONT");
+            // 字体族决定是否糊：内置 Inter 不含中文，逐字回退会让字形/基线不一致。
+            // 用系统里真实存在的中文字体族（fontconfig 的 zh-cn 默认族），SIMPLEBURN_FONT 可覆盖。
+            string? font = LinuxFontResolver.ResolvePreferredFamily();
             if (!string.IsNullOrWhiteSpace(font))
             {
-                FontFamily = new FontFamily(font.Trim());
-                AppLogger.Info($"字体：窗口字体已设为 {font.Trim()}");
+                FontFamily = new FontFamily(font);
+                AppLogger.Info($"字体：窗口字体 = {font}");
+            }
+            else
+            {
+                AppLogger.Info("字体：未找到中文字体族，沿用默认字体（可能显示为方块或发糊）");
             }
         }
 
