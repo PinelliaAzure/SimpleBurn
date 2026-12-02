@@ -1,4 +1,5 @@
 using System.Linq;
+using SimpleBurn.Models;
 using SimpleBurn.Services;
 
 namespace SimpleBurn.Tests;
@@ -267,6 +268,37 @@ public class CommandArgumentTests
     [Fact]
     public void MediaInfoToc_EmptyDrive_ReturnsNull() =>
         Assert.Null(IsoSessionReader.ParseMediaInfoToc("INQUIRY: [HL-DT-ST][DVDRAM][1.01]\nNO MEDIA\n"));
+
+    // ---------- Linux 写盘（growisofs 链路）----------
+
+    [Theory]
+    [InlineData("0,475072", 475072)]
+    [InlineData(" 0 , 475072 ", 475072)]
+    [InlineData("0,0", 0)]
+    [InlineData("0", 0)]
+    [InlineData("", 0)]
+    [InlineData("garbage,", 0)]
+    public void LinuxGrowisofs_ParseNextStart_ReadsSecondField(string cparm, int expected) =>
+        Assert.Equal(expected, LinuxDiscService.ParseNextStart(cparm));
+
+    [Theory]
+    [InlineData("DVD-R Sequential", true)]
+    [InlineData("DVD+R", true)]
+    [InlineData("CD-R", true)]
+    [InlineData("DVD-RW Restricted Overwrite", false)]
+    [InlineData("DVD+RW", false)]
+    [InlineData("DVD-RAM", false)]
+    public void LinuxGrowisofs_WriteOnceMedia_UsesIsoSessions(string mediaType, bool expected)
+    {
+        var device = new DiscDevice
+        {
+            DevicePath = "/dev/sr0",
+            DisplayName = "test",
+            MediaType = mediaType
+        };
+
+        Assert.Equal(expected, LinuxDiscService.ShouldUseIsoSessions(device));
+    }
 
     // ---------- Windows ----------
 

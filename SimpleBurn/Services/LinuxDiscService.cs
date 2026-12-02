@@ -305,7 +305,17 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             throw new ArgumentException($"无效的光驱设备路径：{device}");
 
         var files = request.Files;
-        if (files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
+        bool isoDirect = !string.IsNullOrWhiteSpace(request.IsoImagePath);
+        if (!isoDirect && files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
+
+        // 一次性介质（DVD-R / DVD+R 等）不能像 U 盘那样挂载后拷贝，
+        // 沿用 macOS 已验证的 mkisofs + growisofs 链路写入 ISO 会话；
+        // 可擦写介质继续走 UDF 挂载写入。
+        if (isoDirect || ShouldUseIsoSessions(request.Device))
+        {
+            await WriteIsoSessionAsync(request, progress, ct);
+            return;
+        }
 
         long total = ComputeTotalBytes(files);
         string mountPoint = Path.Combine("/mnt",
@@ -366,6 +376,185 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         }
 
         progress.Report(Stage(100, "完成", "光盘可安全取出", total, total, sw));
+    }
+
+    /// <summary>一次性介质（DVD-R/DVD+R/CD-R 等）走 growisofs ISO 会话写入。</summary>
+    internal static bool ShouldUseIsoSessions(DiscDevice device) =>
+        !MediaSemantics.IsRewritable(device.MediaType);
+
+    /// <summary>解析 growisofs -C 参数 "start,next" 的新会话起点。</summary>
+    internal static int ParseNextStart(string? cparm)
+    {
+        if (string.IsNullOrWhiteSpace(cparm)) return 0;
+        string[] parts = cparm.Split(',');
+        if (parts.Length < 2) return 0;
+        return int.TryParse(parts[1].Trim(), out int next) && next > 0 ? next : 0;
+    }
+
+    /// <summary>
+    /// ISO 会话写入链路（growisofs）：整理文件 → mkisofs 打包 → 首会话 -Z 或追加 -M。
+    /// 追加时先解析可追加位置，镜像带 -C 偏移，保证卷内 extent 是盘上的绝对 LBA
+    /// （否则内核挂载会回退到第一会话）。
+    /// </summary>
+    private async Task WriteIsoSessionAsync(WriteRequest request, IProgress<WriteProgress> progress,
+        CancellationToken ct)
+    {
+        var files = request.Files;
+        string device = request.Device.DevicePath;
+        bool isoDirect = !string.IsNullOrWhiteSpace(request.IsoImagePath);
+
+        if (!MacGrowisofsDriver.IsAvailable())
+            throw new InvalidOperationException(
+                "缺少刻录组件：需要 growisofs 与 mkisofs（麒麟上一般已随 dvd+rw-tools / genisoimage 预装）。");
+
+        long total = isoDirect ? SafeFileLength(request.IsoImagePath!) : ComputeTotalBytes(files);
+        string volumeLabel = SanitizeLabel(string.IsNullOrWhiteSpace(request.VolumeLabel)
+            ? "SIMPLEBURN"
+            : request.VolumeLabel);
+
+        int sessionsBefore = Math.Max(0, request.Device.Sessions);
+        bool discAppendable = request.Device.State == DiscState.ReadyUdf201;
+        bool appended = !isoDirect && sessionsBefore > 0 && discAppendable && !request.NeedsFormat;
+
+        string tempRoot = Path.Combine(Path.GetTempPath(),
+            "simpleburn-" + Guid.NewGuid().ToString("N")[..8]);
+        string staging = Path.Combine(tempRoot, "stage");
+        string isoPath = isoDirect ? request.IsoImagePath! : Path.Combine(tempRoot, "session.iso");
+        var sw = Stopwatch.StartNew();
+
+        try
+        {
+            Directory.CreateDirectory(staging);
+
+            progress.Report(Stage(2, "准备光盘", "卸载自动挂载", 0, total, sw));
+            TryUnmountDevice(device);
+
+            if (isoDirect && sessionsBefore > 0)
+                throw new InvalidOperationException("ISO 镜像只能写入空白光盘；要追加请把文件加入列表再刻。");
+            if (!isoDirect && sessionsBefore > 0 && !discAppendable)
+                throw new InvalidOperationException("这张光盘已经关闭，不能再追加新会话。请换一张空白 DVD-R。");
+
+            if (!isoDirect)
+            {
+                progress.Report(Stage(6, "整理文件", $"复制 {files.Count} 项到临时目录", 0, total, sw));
+                long copied = 0;
+                CopyInto(files, staging, n =>
+                {
+                    copied += n;
+                    int pct = total > 0
+                        ? 6 + (int)Math.Clamp(30L * copied / total, 0, 30)
+                        : 36;
+                    progress.Report(Stage(pct, "整理文件",
+                        $"已整理 {Math.Min(copied, total)}/{total} 字节", copied, total, sw));
+                }, ct);
+
+                if (request.WriteSha256Manifest)
+                {
+                    progress.Report(Stage(38, "生成校验清单", "计算 SHA-256", copied, total, sw));
+                    int count = await WriteSha256ManifestAsync(staging, ct).ConfigureAwait(false);
+                    AppLogger.Info($"已生成 SHA256SUMS.txt（{count} 个文件）。");
+                }
+            }
+
+            if (!appended)
+            {
+                if (!isoDirect)
+                {
+                    progress.Report(Stage(42, "生成镜像", "打包本次文件", total, total, sw));
+                    await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                        line => AppLogger.Info(line), ct).ConfigureAwait(false);
+                }
+
+                progress.Report(Stage(48, "刻录光盘", "写入首个会话", 0, total, sw));
+                await MacGrowisofsDriver.BurnImageAsync(device, isoPath, request.Speed,
+                    progress, line => AppLogger.Info(line), sw, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                progress.Report(Stage(40, "读盘中", "解析可追加位置", 0, total, sw));
+                string? cparm = await MacGrowisofsDriver
+                    .ResolveAppendAddressAsync(device, isoPath, line => AppLogger.Info(line), ct)
+                    .ConfigureAwait(false);
+
+                if (cparm is null)
+                {
+                    // 盘上 TOC 无法直接映射时回退合并模式：growisofs 自己读旧会话算 -C。
+                    progress.Report(Stage(42, "读盘中", "回退合并模式（重读旧会话）", 0, total, sw));
+                    await MacGrowisofsDriver.BurnAsync(device, staging, volumeLabel, append: true,
+                        progress, line => AppLogger.Info(line), sw, ct, request.Speed).ConfigureAwait(false);
+                }
+                else
+                {
+                    int nextStart = ParseNextStart(cparm);
+                    if (nextStart > 0)
+                    {
+                        progress.Report(Stage(42, "生成镜像",
+                            $"按会话起点 LBA {nextStart} 偏移打包", total, total, sw));
+                        await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                            line => AppLogger.Info(line), ct, nextStart).ConfigureAwait(false);
+                    }
+
+                    progress.Report(Stage(48, "刻录光盘", "追加新会话", 0, total, sw));
+                    await MacGrowisofsDriver.BurnPrebuiltAppendAsync(device, isoPath, cparm,
+                        request.Speed, progress, line => AppLogger.Info(line), sw, ct).ConfigureAwait(false);
+                }
+            }
+
+            if (request.VerifyAfterWrite && !isoDirect)
+            {
+                progress.Report(Stage(96, "校验", "重新读取盘片状态", total, total, sw));
+                var after = QueryMediaInfo(device);
+                if (after is not null && after.Sessions >= sessionsBefore + 1)
+                    AppLogger.Info($"校验通过：会话数 {sessionsBefore} → {after.Sessions}。");
+                else
+                    AppLogger.Info($"警告：写入后会话数 {(after?.Sessions.ToString() ?? "未知")}（预期 {sessionsBefore + 1}）。");
+            }
+
+            progress.Report(Stage(100, "完成", "光盘可安全取出", total, total, sw));
+        }
+        finally
+        {
+            if (request.EjectAfterWrite && !isoDirect)
+                await RunAsync(ResolveTool("eject", "/usr/bin/eject", "/bin/eject"),
+                    new[] { device }, CancellationToken.None, ignoreFailure: true).ConfigureAwait(false);
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    private static long SafeFileLength(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch { return 0L; }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        catch { }
+    }
+
+    /// <summary>在 staging 根目录生成 SHA256SUMS.txt（相对路径，sha256sum 兼容格式）。</summary>
+    private static async Task<int> WriteSha256ManifestAsync(string staging, CancellationToken ct)
+    {
+        string manifestPath = Path.Combine(staging, "SHA256SUMS.txt");
+        int count = 0;
+        await using (var writer = new StreamWriter(manifestPath, append: false))
+        {
+            var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal);
+            foreach (string path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                string relative = Path.GetRelativePath(staging, path);
+                if (relative == "SHA256SUMS.txt") continue;
+                await using var stream = File.OpenRead(path);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                string hash = Convert.ToHexString(await sha.ComputeHashAsync(stream, ct).ConfigureAwait(false));
+                await writer.WriteLineAsync($"{hash}  {relative}").ConfigureAwait(false);
+                count++;
+            }
+        }
+        return count;
     }
 
     internal static string ToMediaType(string? mediaType)
