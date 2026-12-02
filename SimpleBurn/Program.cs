@@ -1,5 +1,6 @@
 using System;
 using Avalonia;
+using Avalonia.X11;
 using SimpleBurn.Infrastructure;
 using SimpleBurn.Services;
 
@@ -39,8 +40,33 @@ sealed class Program
         }
     }
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
-        .UsePlatformDetect()
-        .WithInterFont()
-        .LogToTrace();
+    public static AppBuilder BuildAvaloniaApp()
+    {
+        var builder = AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .WithInterFont()
+            .LogToTrace();
+
+        // 部分国产桌面（麒麟 + 景嘉微/麒麟 GPU）的 GL 驱动有缺陷：整个界面文字渲染成方块，
+        // 连 Mesa 软件 GL（LIBGL_ALWAYS_SOFTWARE=1）都救不回来。这类机器必须让 Avalonia
+        // 完全绕开 GL，走 CPU 光栅。Linux 默认软件渲染；需要 GPU 时设 SIMPLEBURN_RENDER=gpu。
+        if (OperatingSystem.IsLinux()
+            && !string.Equals(Environment.GetEnvironmentVariable("SIMPLEBURN_RENDER"), "gpu",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                builder = builder.With(new X11PlatformOptions
+                {
+                    RenderingMode = new[] { X11RenderingMode.Software },
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"软件渲染配置失败（继续按默认渲染启动）：{ex.Message}");
+            }
+        }
+
+        return builder;
+    }
 }
