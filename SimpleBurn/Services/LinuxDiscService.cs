@@ -48,6 +48,13 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         foreach (string dev in candidates.OrderBy(p => p, StringComparer.Ordinal))
         {
             long capacity = ReadCapacity(dev);
+            // 内核 / udisks2 常把盘自动挂载到 /media/<用户>/<卷标>；挂载中 dvd+rw-mediainfo
+            // 打不开设备（O_EXCL），会把 26 个会话误报成 0 个。先卸载；未挂载时 udisksctl
+            // 直接失败、无副作用。
+            if (capacity > 0 && TryUnmountDevice(dev))
+            {
+                AppLogger.Info($"已卸载自动挂载的 {dev}（读取多会话区需要独占裸设备）");
+            }
             var info = QueryMediaInfo(dev);
 
             // 空光驱：blockdev 拿不到容量、光驱也没报告任何会话（mediainfo 也会给 0 会话）。
@@ -204,6 +211,67 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         catch { }
 
         return string.Empty; // 无盘
+    }
+
+    /// <summary>
+    /// 让光驱能被裸读（dvd+rw-mediainfo / scan-sessions）：内核挂载中的设备会被 O_EXCL 挡住。
+    /// 先试 udisksctl（普通用户即可，不动 sudo），再退回按 /proc/mounts 找挂载点 umount。
+    /// 返回 true 表示这次真的卸掉了什么（没有挂载时返回 false）。
+    /// </summary>
+    internal static bool TryUnmountDevice(string rawDevice)
+    {
+        if (!OperatingSystem.IsLinux() || string.IsNullOrEmpty(rawDevice)) return false;
+
+        if (RunSilently("udisksctl", new[] { "unmount", "-b", rawDevice }, 10_000)) return true;
+
+        foreach (string mountPoint in FindMountPoints(rawDevice))
+        {
+            if (RunSilently("umount", new[] { mountPoint }, 10_000)) return true;
+        }
+        return false;
+    }
+
+    private static List<string> FindMountPoints(string rawDevice)
+    {
+        var result = new List<string>();
+        try
+        {
+            foreach (string line in File.ReadLines("/proc/mounts"))
+            {
+                string[] parts = line.Split(' ');
+                if (parts.Length >= 2 && parts[0] == rawDevice) result.Add(parts[1]);
+            }
+        }
+        catch { /* 读不到 /proc/mounts 就跳过 */ }
+        return result;
+    }
+
+    private static bool RunSilently(string fileName, string[] args, int timeoutMs)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (string arg in args) psi.ArgumentList.Add(arg);
+            using var proc = Process.Start(psi);
+            if (proc is null) return false;
+            proc.StandardOutput.ReadToEnd();
+            proc.StandardError.ReadToEnd();
+            if (!proc.WaitForExit(timeoutMs))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+                return false;
+            }
+            return proc.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static long ReadCapacity(string device)

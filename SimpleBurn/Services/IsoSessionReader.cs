@@ -717,7 +717,14 @@ public static class IsoSessionReader
     /// </summary>
     private static (List<int> starts, int lastExtent)? QueryTrackStartsViaMediaInfo(string rawDevice)
     {
+        // 内核/udisks2 若已把盘挂载到 /media/<用户>/<卷标>，mediainfo 会被 O_EXCL 挡住、
+        // 会话数变成 0。先尽力卸载（未挂载时无副作用）。
+        bool unmounted = LinuxDiscService.TryUnmountDevice(rawDevice);
+        if (unmounted) LogStage("unmounted-before-mediainfo");
+
         string output;
+        string stderr;
+        int exitCode;
         try
         {
             var psi = new ProcessStartInfo
@@ -730,20 +737,40 @@ public static class IsoSessionReader
             psi.ArgumentList.Add(rawDevice);
             using var proc = new Process { StartInfo = psi };
             proc.Start();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
             output = proc.StandardOutput.ReadToEnd();
+            stderr = stderrTask.GetAwaiter().GetResult();
             if (!proc.WaitForExit(20_000))
             {
                 try { proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+                LogStage("mediainfo-timeout");
                 return null;
             }
-            if (proc.ExitCode != 0 && string.IsNullOrWhiteSpace(output)) return null;
+            exitCode = proc.ExitCode;
         }
-        catch
+        catch (Exception ex)
         {
+            LogStage($"mediainfo-throw {ex.GetType().Name}");
             return null;
         }
 
-        return ParseMediaInfoToc(output);
+        if (exitCode != 0)
+        {
+            LogStage($"mediainfo-exit={exitCode} out={Head(output)} err={Head(stderr)}");
+            return null;
+        }
+
+        var toc = ParseMediaInfoToc(output);
+        if (toc is null) LogStage($"mediainfo-parse-failed out={Head(output)}");
+        return toc;
+    }
+
+    /// <summary>诊断日志用的短预览（单行、限长）</summary>
+    private static string Head(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "<空>";
+        string single = text.Replace('\r', ' ').Replace('\n', ' ');
+        return single.Length <= 240 ? single : single[..240] + "…";
     }
 
     /// <summary>
