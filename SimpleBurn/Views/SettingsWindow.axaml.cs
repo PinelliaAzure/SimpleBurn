@@ -27,6 +27,22 @@ public partial class SettingsWindow : Window
         NavAppearance?.Classes.Set("active", name == "appearance");
         NavDiagnostics?.Classes.Set("active", name == "diagnostics");
         NavAbout?.Classes.Set("active", name == "about");
+        if (name == "diagnostics") _ = RunDiagnosticsAsync();
+    }
+
+    private async System.Threading.Tasks.Task RunDiagnosticsAsync()
+    {
+        if (DiagReport is null) return;
+        DiagReport.Text = "正在收集诊断信息…";
+        try
+        {
+            string report = await System.Threading.Tasks.Task.Run(DoctorService.Run);
+            DiagReport.Text = report;
+        }
+        catch (Exception ex)
+        {
+            DiagReport.Text = $"诊断失败：{ex.Message}";
+        }
     }
 
     private void OnNavAppearanceClick(object? sender, RoutedEventArgs e) => ShowSection("appearance");
@@ -41,18 +57,7 @@ public partial class SettingsWindow : Window
         if (Vm is not null) { Vm.SelectedTheme = index; Vm.Log($"外观已切换：{new[] { "素白", "曜石", "极光", "星云" }[index]}"); }
     }
 
-    private async void OnDoctorClick(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            string report = await System.Threading.Tasks.Task.Run(DoctorService.Run);
-            await ShowText("诊断报告", report);
-        }
-        catch (Exception ex)
-        {
-            await ShowText("诊断失败", ex.Message);
-        }
-    }
+    private async void OnDoctorClick(object? sender, RoutedEventArgs e) => await RunDiagnosticsAsync();
 
     private void OnOpenLogClick(object? sender, RoutedEventArgs e)
     {

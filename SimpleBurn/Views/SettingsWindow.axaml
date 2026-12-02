@@ -4,7 +4,7 @@
         x:Class="SimpleBurn.Views.SettingsWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="设置"
-        Width="760" Height="430"
+        Width="760" Height="470"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource GlassBg}"
@@ -29,134 +29,137 @@
       </StackPanel>
     </Border>
 
-    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-      <StackPanel Margin="16" Spacing="12">
+    <Grid Grid.Column="1" Margin="16">
 
-        <StackPanel x:Name="AppearancePanel" Spacing="12">
-          <Border Classes="card">
-            <StackPanel Spacing="10">
-              <TextBlock Classes="cardtitle" Text="外观" />
-              <WrapPanel ItemWidth="136">
-                <Button Classes="theme" Tag="0" Click="OnThemeClick" Margin="0,0,8,0">
-                  <StackPanel Spacing="6">
-                    <Border Height="42" CornerRadius="7" ClipToBounds="True" Background="#FFFFFF" BorderBrush="#E3E3E8" BorderThickness="1">
-                      <StackPanel Margin="7,6" Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="3">
-                          <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                        </StackPanel>
-                        <Border Height="3" Width="52" CornerRadius="1.5" Background="#C9D6EC" HorizontalAlignment="Left" />
-                      </StackPanel>
-                    </Border>
-                    <TextBlock Text="素白" FontSize="11.5" FontWeight="Medium" />
+      <!-- 外观 -->
+      <Border x:Name="AppearancePanel" Classes="card" VerticalAlignment="Stretch">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Grid.Row="0" Classes="cardtitle" Text="外观" Margin="0,0,0,12" />
+          <WrapPanel Grid.Row="1" ItemWidth="156" VerticalAlignment="Top">
+            <Button Classes="theme" Tag="0" Click="OnThemeClick" Margin="0,0,8,8">
+              <StackPanel Spacing="6">
+                <Border Height="46" CornerRadius="7" ClipToBounds="True" Background="#FFFFFF" BorderBrush="#E3E3E8" BorderThickness="1">
+                  <StackPanel Margin="7,6" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
+                    </StackPanel>
+                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#C9D6EC" HorizontalAlignment="Left" />
                   </StackPanel>
-                </Button>
-                <Button Classes="theme" Tag="1" Click="OnThemeClick" Margin="0,0,8,0">
-                  <StackPanel Spacing="6">
-                    <Border Height="42" CornerRadius="7" ClipToBounds="True" Background="#1E1E20">
-                      <StackPanel Margin="7,6" Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="3">
-                          <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                        </StackPanel>
-                        <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
-                      </StackPanel>
-                    </Border>
-                    <TextBlock Text="曜石" FontSize="11.5" FontWeight="Medium" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="theme" Tag="2" Click="OnThemeClick" Margin="0,0,8,0">
-                  <StackPanel Spacing="6">
-                    <Border Height="42" CornerRadius="7" ClipToBounds="True">
-                      <Border.Background>
-                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                          <GradientStop Color="#E9F1FF" Offset="0" />
-                          <GradientStop Color="#FFF0E4" Offset="1" />
-                        </LinearGradientBrush>
-                      </Border.Background>
-                      <StackPanel Margin="7,6" Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="3">
-                          <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                        </StackPanel>
-                        <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
-                      </StackPanel>
-                    </Border>
-                    <TextBlock Text="极光" FontSize="11.5" FontWeight="Medium" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="theme" Tag="3" Click="OnThemeClick">
-                  <StackPanel Spacing="6">
-                    <Border Height="42" CornerRadius="7" ClipToBounds="True">
-                      <Border.Background>
-                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                          <GradientStop Color="#141527" Offset="0" />
-                          <GradientStop Color="#24161E" Offset="1" />
-                        </LinearGradientBrush>
-                      </Border.Background>
-                      <StackPanel Margin="7,6" Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="3">
-                          <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
-                        </StackPanel>
-                        <Border Height="3" Width="52" CornerRadius="1.5" Background="#A47BFF" HorizontalAlignment="Left" />
-                      </StackPanel>
-                    </Border>
-                    <TextBlock Text="星云" FontSize="11.5" FontWeight="Medium" />
-                  </StackPanel>
-                </Button>
-              </WrapPanel>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <StackPanel x:Name="DiagnosticsPanel" Spacing="12" IsVisible="False">
-          <Border Classes="card">
-            <StackPanel Spacing="10">
-              <TextBlock Classes="cardtitle" Text="光驱" />
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="驱动器" FontSize="12" />
-                  <TextBlock Classes="caption" Text="{Binding DriveSummaryText}" />
-                </StackPanel>
-                <TextBlock Grid.Column="1" Classes="caption" Text="{Binding DriveConnectedText}" VerticalAlignment="Center" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="光盘" FontSize="12" />
-                  <TextBlock Classes="caption" Text="{Binding SessionsInfoText}" />
-                </StackPanel>
-                <TextBlock Grid.Column="1" Classes="caption" Text="{Binding StatusTitle}" VerticalAlignment="Center" />
-              </Grid>
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="secondary" Content="运行诊断" FontSize="11.5" Click="OnDoctorClick" />
-                <Button Classes="secondary" Content="打开日志文件" FontSize="11.5" Click="OnOpenLogClick" />
+                </Border>
+                <TextBlock Text="素白" FontSize="11.5" FontWeight="Medium" />
               </StackPanel>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-
-        <StackPanel x:Name="AboutPanel" Spacing="12" IsVisible="False">
-          <Border Classes="card" Padding="24">
-            <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <Border Width="72" Height="72" CornerRadius="17" Background="{DynamicResource Accent}" HorizontalAlignment="Center">
-                <TextBlock Text="刻" Foreground="White" FontSize="30" FontWeight="Bold"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
-              <StackPanel Spacing="4" HorizontalAlignment="Center">
-                <TextBlock Text="简单刻录" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" />
-                <TextBlock Text="{Binding VersionText}" Classes="caption" FontSize="11" HorizontalAlignment="Center" />
+            </Button>
+            <Button Classes="theme" Tag="1" Click="OnThemeClick" Margin="0,0,8,8">
+              <StackPanel Spacing="6">
+                <Border Height="46" CornerRadius="7" ClipToBounds="True" Background="#1E1E20">
+                  <StackPanel Margin="7,6" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
+                    </StackPanel>
+                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
+                  </StackPanel>
+                </Border>
+                <TextBlock Text="曜石" FontSize="11.5" FontWeight="Medium" />
               </StackPanel>
-              <TextBlock Text="三端可读的多会话光盘 · 独立会话 · 按会话导出"
-                         Classes="caption" FontSize="11" HorizontalAlignment="Center" />
-              <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" />
-              <TextBlock Text="把文件拖进来，点「追加文件」即可；每次写入生成一个新会话，原有文件保留，可随时从任意会话导出。"
-                         Classes="caption" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="380" TextWrapping="Wrap" />
-              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                <Button Classes="secondary" Content="MIT License" FontSize="11.5" Click="OnLicenseClick" Padding="12,4" />
+            </Button>
+            <Button Classes="theme" Tag="2" Click="OnThemeClick" Margin="0,0,8,8">
+              <StackPanel Spacing="6">
+                <Border Height="46" CornerRadius="7" ClipToBounds="True">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                      <GradientStop Color="#E9F1FF" Offset="0" />
+                      <GradientStop Color="#FFF0E4" Offset="1" />
+                    </LinearGradientBrush>
+                  </Border.Background>
+                  <StackPanel Margin="7,6" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
+                    </StackPanel>
+                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#7FB2FF" HorizontalAlignment="Left" />
+                  </StackPanel>
+                </Border>
+                <TextBlock Text="极光" FontSize="11.5" FontWeight="Medium" />
               </StackPanel>
-              <TextBlock Text="© 2026 简单刻录" Classes="caption" FontSize="10" HorizontalAlignment="Center" />
-            </StackPanel>
-          </Border>
-        </StackPanel>
+            </Button>
+            <Button Classes="theme" Tag="3" Click="OnThemeClick" Margin="0,0,0,8">
+              <StackPanel Spacing="6">
+                <Border Height="46" CornerRadius="7" ClipToBounds="True">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                      <GradientStop Color="#141527" Offset="0" />
+                      <GradientStop Color="#24161E" Offset="1" />
+                    </LinearGradientBrush>
+                  </Border.Background>
+                  <StackPanel Margin="7,6" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <Ellipse Width="4" Height="4" Fill="#FF5F57" /><Ellipse Width="4" Height="4" Fill="#FEBC2E" /><Ellipse Width="4" Height="4" Fill="#28C840" />
+                    </StackPanel>
+                    <Border Height="3" Width="52" CornerRadius="1.5" Background="#A47BFF" HorizontalAlignment="Left" />
+                  </StackPanel>
+                </Border>
+                <TextBlock Text="星云" FontSize="11.5" FontWeight="Medium" />
+              </StackPanel>
+            </Button>
+          </WrapPanel>
+        </Grid>
+      </Border>
 
-      </StackPanel>
-    </ScrollViewer>
+      <!-- 诊断：信息 + 报告直接占满右侧 -->
+      <Border x:Name="DiagnosticsPanel" Classes="card" VerticalAlignment="Stretch" IsVisible="False">
+        <Grid RowDefinitions="Auto,Auto,*">
+          <StackPanel Grid.Row="0" Spacing="10">
+            <TextBlock Classes="cardtitle" Text="诊断" />
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="2">
+                <TextBlock Text="驱动器" FontSize="12" />
+                <TextBlock Classes="caption" Text="{Binding DriveSummaryText}" />
+              </StackPanel>
+              <TextBlock Grid.Column="1" Classes="caption" Text="{Binding DriveConnectedText}" VerticalAlignment="Center" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Spacing="2">
+                <TextBlock Text="光盘" FontSize="12" />
+                <TextBlock Classes="caption" Text="{Binding SessionsInfoText}" />
+              </StackPanel>
+              <TextBlock Grid.Column="1" Classes="caption" Text="{Binding StatusTitle}" VerticalAlignment="Center" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="secondary" Content="重新运行诊断" FontSize="11.5" Click="OnDoctorClick" />
+              <Button Classes="secondary" Content="打开日志文件" FontSize="11.5" Click="OnOpenLogClick" />
+            </StackPanel>
+          </StackPanel>
+
+          <TextBox Grid.Row="2" x:Name="DiagReport"
+                   IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                   FontFamily="Menlo, Consolas, monospace" FontSize="10.5"
+                   Background="{DynamicResource FieldBg}" BorderThickness="0" CornerRadius="8"
+                   Padding="10" Margin="0,12,0,0"
+                   VerticalAlignment="Stretch" VerticalContentAlignment="Top"
+                   Text="正在收集诊断信息…" />
+        </Grid>
+      </Border>
+
+      <!-- 关于：整页卡片 -->
+      <Border x:Name="AboutPanel" Classes="card" VerticalAlignment="Stretch" IsVisible="False">
+        <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Width="72" Height="72" CornerRadius="17" Background="{DynamicResource Accent}" HorizontalAlignment="Center">
+            <TextBlock Text="刻" Foreground="White" FontSize="30" FontWeight="Bold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Spacing="4" HorizontalAlignment="Center">
+            <TextBlock Text="简单刻录" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding VersionText}" Classes="caption" FontSize="11" HorizontalAlignment="Center" />
+          </StackPanel>
+          <TextBlock Text="三端可读的多会话光盘 · 独立会话 · 按会话导出"
+                     Classes="caption" FontSize="11" HorizontalAlignment="Center" />
+          <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" Width="420" />
+          <TextBlock Text="把文件拖进来，点「追加文件」即可；每次写入生成一个新会话，原有文件保留，可随时从任意会话导出。"
+                     Classes="caption" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="400" TextWrapping="Wrap" />
+          <Button Classes="secondary" Content="MIT License" FontSize="11.5" Click="OnLicenseClick" Padding="12,4" HorizontalAlignment="Center" />
+          <TextBlock Text="© 2026 简单刻录" Classes="caption" FontSize="10" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+    </Grid>
   </Grid>
 </Window>
