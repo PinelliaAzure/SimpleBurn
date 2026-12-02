@@ -421,6 +421,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         string staging = Path.Combine(tempRoot, "stage");
         string isoPath = isoDirect ? request.IsoImagePath! : Path.Combine(tempRoot, "session.iso");
         var sw = Stopwatch.StartNew();
+        // 0 = 首会话（卷根在 LBA 28 附近）；追加时为新会话起点；-1 = 起点未知（合并回退模式）
+        int writtenSessionStart = 0;
 
         try
         {
@@ -466,6 +468,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 }
 
                 progress.Report(Stage(48, "刻录光盘", "写入首个会话", 0, total, sw));
+                writtenSessionStart = 0;
                 await MacGrowisofsDriver.BurnImageAsync(device, isoPath, request.Speed,
                     progress, line => AppLogger.Info(line), sw, ct).ConfigureAwait(false);
             }
@@ -479,6 +482,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 if (cparm is null)
                 {
                     // 盘上 TOC 无法直接映射时回退合并模式：growisofs 自己读旧会话算 -C。
+                    writtenSessionStart = -1;
                     progress.Report(Stage(42, "读盘中", "回退合并模式（重读旧会话）", 0, total, sw));
                     await MacGrowisofsDriver.BurnAsync(device, staging, volumeLabel, append: true,
                         progress, line => AppLogger.Info(line), sw, ct, request.Speed).ConfigureAwait(false);
@@ -486,6 +490,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 else
                 {
                     int nextStart = ParseNextStart(cparm);
+                    writtenSessionStart = nextStart;
                     if (nextStart > 0)
                     {
                         progress.Report(Stage(42, "生成镜像",
@@ -500,14 +505,27 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 }
             }
 
-            if (request.VerifyAfterWrite && !isoDirect)
+            if (request.VerifyAfterWrite)
             {
-                progress.Report(Stage(96, "校验", "重新读取盘片状态", total, total, sw));
+                progress.Report(Stage(95, "校验", "重新读取盘片状态", total, total, sw));
                 var after = QueryMediaInfo(device);
                 if (after is not null && after.Sessions >= sessionsBefore + 1)
-                    AppLogger.Info($"校验通过：会话数 {sessionsBefore} → {after.Sessions}。");
+                    AppLogger.Info($"会话数校验通过：{sessionsBefore} → {after.Sessions}。");
                 else
                     AppLogger.Info($"警告：写入后会话数 {(after?.Sessions.ToString() ?? "未知")}（预期 {sessionsBefore + 1}）。");
+
+                if (isoDirect)
+                {
+                    AppLogger.Info("校验提示：ISO 直接烧录没有源文件清单，跳过内容校验。");
+                }
+                else if (writtenSessionStart < 0)
+                {
+                    AppLogger.Info("校验提示：合并模式未记录新会话起点，跳过内容校验（会话数已核对）。");
+                }
+                else
+                {
+                    VerifyWrittenSession(device, staging, writtenSessionStart, progress, sw, total, ct);
+                }
             }
 
             progress.Report(Stage(100, "完成", "光盘可安全取出", total, total, sw));
@@ -531,6 +549,72 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     {
         try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
         catch { }
+    }
+
+    /// <summary>
+    /// 写后内容校验：先确认新会话的卷根是盘上的绝对 LBA（防止镜像缺少 -C 偏移导致挂载回退到旧会话），
+    /// 再把 staging 里每个文件的 SHA-256 与盘上新会话逐条比对。
+    /// </summary>
+    private static void VerifyWrittenSession(string device, string staging, int sessionStart,
+        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
+    {
+        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+        {
+            ct.ThrowIfCancellationRequested();
+            string rel = Path.GetRelativePath(staging, path)
+                .Replace(Path.DirectorySeparatorChar, '/');
+            if (rel == "SHA256SUMS.txt") continue;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                expected[rel] = Convert.ToHexString(sha.ComputeHash(stream));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Info($"校验准备：跳过 {rel}（{ex.Message}）");
+            }
+        }
+
+        if (expected.Count == 0)
+        {
+            AppLogger.Info("校验提示：没有可比对的文件，跳过内容校验。");
+            return;
+        }
+
+        // 结构性检查：卷内 extent 必须是盘上的绝对 LBA。
+        try
+        {
+            using var raw = new FileStream(device, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                256 * 1024);
+            var volume = IsoSessionReader.ReadVolume(raw, sessionStart);
+            if (volume is { } v && v.RootLba < sessionStart)
+            {
+                throw new InvalidOperationException(
+                    $"校验失败：新会话根目录 LBA {v.RootLba} 小于会话起点 {sessionStart}，"
+                    + "镜像缺少 -C 偏移，挂载会读到旧会话内容。");
+            }
+        }
+        catch (InvalidOperationException) { throw; }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"校验提示：extent 检查跳过（{ex.Message}）。");
+        }
+
+        progress.Report(Stage(96, "校验", $"比对 {expected.Count} 个文件", 0, total, sw));
+        var result = IsoSessionReader.VerifySession(device, sessionStart, expected, AppLogger.Info);
+        if (result.Passed)
+        {
+            AppLogger.Info($"校验通过：{result.Matched} 个文件 SHA-256 一致。");
+            progress.Report(Stage(99, "校验", $"{result.Matched} 个文件 SHA-256 一致", total, total, sw));
+            return;
+        }
+
+        string detail = string.Join("；", result.Failures.Take(5));
+        throw new InvalidOperationException(
+            $"写入后校验失败（一致 {result.Matched}，不一致 {result.Mismatched}，缺失 {result.Missing}）："
+            + $"{detail}。数据可能已写入但内容不一致，请重新导出核对或换盘。");
     }
 
     /// <summary>在 staging 根目录生成 SHA256SUMS.txt（相对路径，sha256sum 兼容格式）。</summary>

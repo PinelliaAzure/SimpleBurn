@@ -1,5 +1,4 @@
 using System;
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -34,10 +33,24 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = new MainWindowViewModel();
 
-        // Linux 走 CPU 软件光栅时默认只有灰度抗锯齿，字看着发糊：打开子像素抗锯齿。
+        // Linux 走 CPU 软件光栅：默认灰度抗锯齿；子像素在部分驱动/缩放组合下会出彩色边、
+        // 反而更糊。用 SIMPLEBURN_TEXT 可现场切换：gray（默认）| subpixel | alias | none。
         // （Avalonia 12 里该属性只能通过 TextOptions.SetTextRenderingMode 设置，没有可绑定的 DP 字段。）
         if (OperatingSystem.IsLinux())
-            TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        {
+            var mode = ResolveTextRenderingMode();
+            TextOptions.SetTextRenderingMode(this, mode);
+            AppLogger.Info($"文本渲染：{mode}（SIMPLEBURN_TEXT=gray|subpixel|alias|none 可覆盖）");
+
+            // 排查“字糊”：可临时指定系统里实际存在的中文字体族，如
+            // SIMPLEBURN_FONT="Noto Sans CJK SC" 或 "WenQuanYi Micro Hei"。
+            string? font = Environment.GetEnvironmentVariable("SIMPLEBURN_FONT");
+            if (!string.IsNullOrWhiteSpace(font))
+            {
+                FontFamily = new FontFamily(font.Trim());
+                AppLogger.Info($"字体：窗口字体已设为 {font.Trim()}");
+            }
+        }
 
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
@@ -52,12 +65,28 @@ public partial class MainWindow : Window
         };
     }
 
+    private static TextRenderingMode ResolveTextRenderingMode() =>
+        (Environment.GetEnvironmentVariable("SIMPLEBURN_TEXT") ?? string.Empty)
+        .Trim().ToLowerInvariant() switch
+        {
+            "subpixel" or "subpixelantialias" => TextRenderingMode.SubpixelAntialias,
+            "alias" or "none" => TextRenderingMode.Alias,
+            _ => TextRenderingMode.Antialias,
+        };
+
     private void InitializeComponent() => AvaloniaXamlLoader.Load(this);
 
     private async void MainWindow_Loaded(object? sender, RoutedEventArgs e)
     {
         _refreshTimer.Start();
         AppLogger.Info($"UI 初始页：IsSettingsPage={Vm.IsSettingsPage} IsBurnPage={Vm.IsBurnPage}");
+        if (OperatingSystem.IsLinux())
+        {
+            double screenScaling = 0;
+            try { screenScaling = Screens.Primary?.Scaling ?? 0; } catch { }
+            AppLogger.Info($"窗口度量：RenderScaling={RenderScaling:F2}，屏幕缩放={screenScaling:F2}，"
+                + $"字体={FontFamily?.Name ?? "-"}，字号={FontSize:F1}");
+        }
         await Vm.RefreshDevicesAsync();
     }
 

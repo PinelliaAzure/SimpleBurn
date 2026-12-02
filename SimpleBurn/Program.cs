@@ -47,6 +47,9 @@ sealed class Program
             .WithInterFont()
             .LogToTrace();
 
+        if (OperatingSystem.IsLinux())
+            LogDisplayDiagnostics();
+
         // 部分国产桌面（麒麟 + 景嘉微/麒麟 GPU）的 GL 驱动有缺陷：整个界面文字渲染成方块，
         // 连 Mesa 软件 GL（LIBGL_ALWAYS_SOFTWARE=1）都救不回来。这类机器必须让 Avalonia
         // 完全绕开 GL，走 CPU 光栅。Linux 默认软件渲染；需要 GPU 时设 SIMPLEBURN_RENDER=gpu。
@@ -68,5 +71,48 @@ sealed class Program
         }
 
         return builder;
+    }
+
+    /// <summary>记录显示相关环境（DPI/缩放/可用中文字体落地族），排查字糊时用。</summary>
+    private static void LogDisplayDiagnostics()
+    {
+        try
+        {
+            string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "-";
+            AppLogger.Info(
+                $"显示环境：XDG_SESSION_TYPE={Env("XDG_SESSION_TYPE")}"
+                + $"，GDK_SCALE={Env("GDK_SCALE")}，GDK_DPI_SCALE={Env("GDK_DPI_SCALE")}"
+                + $"，QT_SCALE_FACTOR={Env("QT_SCALE_FACTOR")}，XCURSOR_SIZE={Env("XCURSOR_SIZE")}");
+
+            // fc-match 给出 sans-serif 实际落地的字体族：字糊常常是回退到点阵/不完整的字体导致。
+            string match = RunQuick("fc-match", "--format=%{family}");
+            if (!string.IsNullOrWhiteSpace(match))
+                AppLogger.Info($"字体：sans-serif 实际族 = {match.Trim()}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"显示环境探测跳过：{ex.Message}");
+        }
+    }
+
+    private static string RunQuick(string exe, params string[] args)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (string a in args) psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return string.Empty;
+            string output = p.StandardOutput.ReadToEnd();
+            if (!p.WaitForExit(2000)) { try { p.Kill(); } catch { } }
+            return output;
+        }
+        catch { return string.Empty; }
     }
 }
