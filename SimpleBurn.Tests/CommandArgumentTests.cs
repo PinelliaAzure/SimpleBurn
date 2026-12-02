@@ -224,6 +224,50 @@ public class CommandArgumentTests
     public void LinuxMediaInfo_Garbage_ReturnsNull() =>
         Assert.Null(LinuxDiscService.ParseMediaInfo("no optical device here"));
 
+    [Fact]
+    public void MediaInfoToc_UsesTrackStartAddresses()
+    {
+        const string output =
+            "INQUIRY:                [HL-DT-ST][DVDRAM DB65SL1][1.01]\n" +
+            "READ DISC INFORMATION:\n" +
+            "\tDisc status:           appendable\n" +
+            "\tNumber of Sessions:    2\n" +
+            "READ TRACK INFORMATION[#1]:\n" +
+            "\tTrack Start Address:   0*2KB\n" +
+            "\tTrack Size:            1205*2KB\n" +
+            "READ TRACK INFORMATION[#2]:\n" +
+            "\tTrack Start Address:   93952*2KB\n" +
+            "\tTrack Size:            6000*2KB\n" +
+            "FABRICATED TOC:\n" +
+            "\tTrack#1  :             16\n" +
+            "\tTrack#2  :          93968\n";
+
+        var toc = IsoSessionReader.ParseMediaInfoToc(output);
+
+        Assert.NotNull(toc);
+        Assert.Equal(new[] { 0, 93952 }, toc!.Value.starts);
+        Assert.Equal(93952 + 6000, toc.Value.lastExtent);
+    }
+
+    [Fact]
+    public void MediaInfoToc_FallsBackToFabricatedTocMinus16()
+    {
+        const string output =
+            "FABRICATED TOC:\n" +
+            "\tTrack#1  :             16\n" +
+            "\tTrack#2  :          93968\n" +
+            "\tTrack#3  :         100832\n";
+
+        var toc = IsoSessionReader.ParseMediaInfoToc(output);
+
+        Assert.NotNull(toc);
+        Assert.Equal(new[] { 0, 93952, 100816 }, toc!.Value.starts);
+    }
+
+    [Fact]
+    public void MediaInfoToc_EmptyDrive_ReturnsNull() =>
+        Assert.Null(IsoSessionReader.ParseMediaInfoToc("INQUIRY: [HL-DT-ST][DVDRAM][1.01]\nNO MEDIA\n"));
+
     // ---------- Windows ----------
 
     [Fact]

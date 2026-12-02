@@ -15,6 +15,10 @@ cat > "$OUT/README.txt" <<TXT
 运行：
   cd app && ./SimpleBurn
 
+若界面文字显示成方块/花屏（部分国产 GPU 的 GL 驱动有问题，
+在麒麟上表现为所有软件都花屏），强制走 CPU 软件渲染：
+  LIBGL_ALWAYS_SOFTWARE=1 ./SimpleBurn
+
 先做环境探测（把输出发回）：
   ./linux-probe.sh
 TXT

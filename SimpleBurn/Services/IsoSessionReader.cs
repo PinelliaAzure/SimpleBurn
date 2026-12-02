@@ -711,6 +711,94 @@ public static class IsoSessionReader
         }
     }
 
+    /// <summary>
+    /// Linux 快路径：dvd+rw-mediainfo 只读打开设备读 TOC（不需要独占锁、不需要 root，
+    /// 光驱里没盘或设备忙时返回 null）。macOS 上它会被挂载/幽灵锁挡住，故只在 Linux 用。
+    /// </summary>
+    private static (List<int> starts, int lastExtent)? QueryTrackStartsViaMediaInfo(string rawDevice)
+    {
+        string output;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = File.Exists("/usr/bin/dvd+rw-mediainfo") ? "/usr/bin/dvd+rw-mediainfo" : "dvd+rw-mediainfo",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add(rawDevice);
+            using var proc = new Process { StartInfo = psi };
+            proc.Start();
+            output = proc.StandardOutput.ReadToEnd();
+            if (!proc.WaitForExit(20_000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+                return null;
+            }
+            if (proc.ExitCode != 0 && string.IsNullOrWhiteSpace(output)) return null;
+        }
+        catch
+        {
+            return null;
+        }
+
+        return ParseMediaInfoToc(output);
+    }
+
+    /// <summary>
+    /// 从 dvd+rw-mediainfo 输出解析各轨道（= 各会话）起点与最后已记录范围。
+    /// 优先用权威的 "Track Start Address" 段；只有 FABRICATED TOC 时按 TOC 值 -16
+    /// （TOC 指向会话内卷描述符，会话起点在其前 16 扇区）换算。
+    /// </summary>
+    internal static (List<int> starts, int lastExtent)? ParseMediaInfoToc(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        var trackStarts = new List<int>();
+        var trackSizes = new List<long>();
+        var tocStarts = new List<int>();
+        var rxStart = new System.Text.RegularExpressions.Regex(@"Track Start Address:\s*(\d+)");
+        var rxSize = new System.Text.RegularExpressions.Regex(@"Track Size:\s*(\d+)");
+        var rxToc = new System.Text.RegularExpressions.Regex(@"^\s*Track#\d+\s*:\s*(\d+)\s*$");
+
+        foreach (string rawLine in text.Split('\n'))
+        {
+            string line = rawLine.TrimEnd('\r');
+            var m = rxStart.Match(line);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int st)) { trackStarts.Add(st); continue; }
+            var s = rxSize.Match(line);
+            if (s.Success && long.TryParse(s.Groups[1].Value, out long sz)) { trackSizes.Add(sz); continue; }
+            var t = rxToc.Match(line);
+            if (t.Success && int.TryParse(t.Groups[1].Value, out int tocLba)) tocStarts.Add(tocLba);
+        }
+
+        List<int> starts;
+        if (trackStarts.Count > 0 && trackStarts[0] == 0)
+        {
+            starts = trackStarts;
+        }
+        else if (tocStarts.Count > 0)
+        {
+            starts = tocStarts.Select(v => v - 16).Where(v => v >= 0).ToList();
+            if (starts.Count > 0) starts.Sort();
+        }
+        else
+        {
+            return null;
+        }
+
+        if (starts.Count == 0 || starts[0] != 0) return null; // 首会话必须从 0 开始
+
+        int lastExtent = starts[^1] + 1;
+        if (trackSizes.Count > 0)
+        {
+            long candidate = starts[^1] + trackSizes[^1];
+            if (candidate > starts[^1]) lastExtent = (int)Math.Min(candidate, int.MaxValue);
+        }
+        return (starts, lastExtent);
+    }
+
     private static void LogStage(string message)
     {
         try
@@ -739,7 +827,17 @@ public static class IsoSessionReader
             LogStage("start");
             // 轨道起点改走 DiscRecording 框架（经 osascript）：它像 drutil 一样不需要
             // 设备独占锁——dvd+rw-mediainfo 的 O_EXLOCK 会与挂载/幽灵锁冲突（Resource busy）。
-            var toc = QueryTrackStartsViaDiscRecording();
+            (List<int> starts, int lastExtent)? toc =
+                Native.PlatformHelper.IsMacOS
+                    ? QueryTrackStartsViaDiscRecording()
+                    : Native.PlatformHelper.IsLinux
+                        ? QueryTrackStartsViaMediaInfo(raw)
+                        : null;
+            if (toc is null && Native.PlatformHelper.IsMacOS)
+            {
+                // 兜底：DiscRecording 拿不到时退回 mediainfo（mac 上偶尔可用），仍不行就放弃。
+                toc = QueryTrackStartsViaMediaInfo(raw);
+            }
             LogStage($"toc-done starts={(toc is null ? -1 : toc.Value.starts.Count)} last={(toc is null ? -1 : toc.Value.lastExtent)}");
             if (toc is { starts.Count: > 0 })
             {
