@@ -1,8 +1,8 @@
-# 三端统一刻录方案（v2.2 · 真机验证后修订）
+# 三端统一刻录方案（v2.3 · 麒麟端真机验证后修订）
 
 > 目标：同一版本 SimpleBurn 在三端（macOS / Kylin ARM64 / Win11）之间，"任意一端写入后，另外两端都能追加"。
 > 介质基线：一次性 DVD-R（可擦写 DVD-RW/+RW/RAM/BD-RE 复用同一刻录引擎）。
-> 本版变更：macOS 引擎从 DiscRecording（drutil/hdiutil）切换为 **mkisofs + growisofs**；补充文件选择器、TCC 权限、介质体检卡、诊断工具与取消刻录；记录 2026-12-01 真机验证结果。
+> 本版变更（2026-12-02）：**麒麟端读取与写入均已真机验证**——读取用 `dvd+rw-mediainfo` 的轨道起点 + `sbsector` 挂载/裸设备解析，写入改为 `mkisofs + growisofs -Z/-M`（追加时镜像带 `-C 0,<新会话LBA>`）。同时修复 macOS 追加写入镜像缺少 `-C` 的缺陷（2.1.7 前）。
 
 ---
 
@@ -18,8 +18,9 @@ macOS 系统的 DiscRecording（drutil / hdiutil，含 `-noforceclose`）对 DVD
 |---|---|
 | macOS 初始化端可持续追加 | ✅ 已验证（3 会话，剩余 4.5 GB） |
 | Windows 端可读取追加后的合并内容 | ✅ 用户真机验证 |
-| Kylin ARM64 端 | ⏳ 待真机验证 |
-| 任意端初始化 → 任意端追加 | ⚠️ 部分成立（mac↔Win 已验证；Kylin 与「Win 初始化 + mac 追加」待测） |
+| Kylin ARM64 端读取（会话列表 / 展开 / 导出） | ✅ 已验证（26 会话盘，导出 SHA-256 与源文件一致） |
+| Kylin ARM64 端写入与追加 | ✅ 已验证（在已有 26 会话的 DVD-R 上追加为第 27、28 会话，macOS 读回正常） |
+| 任意端初始化 → 任意端追加 | ⚠️ 部分成立（mac→Kylin、mac↔Win 已验证；Kylin 初始化 → mac 追加、Win 初始化 → mac 追加待测） |
 
 ---
 
@@ -36,9 +37,9 @@ macOS 系统的 DiscRecording（drutil / hdiutil，含 `-noforceclose`）对 DVD
 
 | 端 | 引擎 | 首会话 | 追加 | 提权 |
 |---|---|---|---|---|
-| macOS | `mkisofs 3.02a09` + `growisofs 7.1` | `growisofs -Z <dev> -R -J -V <label> <staging>` | `growisofs -M <dev> …`（包装 mkisofs 把 `-M -` 的 stdin 落临时文件） | 否 |
+| mac | `mkisofs 3.02a09` + `growisofs 7.1` | `growisofs -Z <dev> -R -J -V <label> <staging>` | `growisofs -M <dev> …`（包装 mkisofs 把 `-M -` 的 stdin 落临时文件） | 否 |
 | Windows | IMAPI2FS | 格式化 UDF 2.01 + 写入 | IMAPI 多区段导入 | 否 |
-| Kylin | `mkudffs` + `growisofs`/`xorriso` | UDF 2.01 packet | 待验证 | 否 |
+| Kylin | `mkisofs` + `growisofs`（一次性介质）/ `mkudffs`（可擦写） | `growisofs -Z /dev/sr0=<iso>` | `growisofs -C <start>,<nwa> -M /dev/sr0=<iso>`，镜像先用 `mkisofs -C 0,<nwa>` 预偏移 | `pkexec` 一次（worker 以 root 执行） |
 
 macOS 关键参数：
 
@@ -52,6 +53,23 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 ```
 
 依赖安装：`brew install dvd+rw-tools cdrtools`（`growisofs`、`mkisofs`、`dvd+rw-mediainfo`）。应用内「诊断」会检查是否存在与版本。
+
+### 2.1 麒麟（Kylin V10 SP1 arm64）实现要点
+
+读取（实测 2026-12-02，26 会话 DVD-R）：
+
+- 会话起点来自 `dvd+rw-mediainfo <dev>` 的 `Track Start Address`（权威段；缺失时退回 `FABRICATED TOC` 的 `Track#N` 减 16）；`/dev/srN` 上不做 macOS 的 DiscRecording 路径。
+- 设备被 udisks2 自动挂载时独占打开会失败，读盘前必须先 `udisksctl unmount -b <dev>`（失败则按 `/proc/mounts` 找挂载点 `umount`）。
+- 由应用自己的读取器按会话起点解析 ISO9660 卷结构（`IsoSessionReader.ReadViaSubprocess`），不依赖内核挂载；**内核 `mount -t iso9660` 默认只认第一会话**，要挂最后会话必须 `-o sbsector=<最后会话 LBA>`。
+- 导出会话到目录后与源文件 SHA-256 逐字节一致（实测 `SimpleBurn-2.1.3-linux-arm64.tar.gz` = `72e6e009…`，49,215,926 字节）。
+
+写入（实测 2026-12-02，同一张 26 会话盘追加第 27、28 会话）：
+
+- 一次性介质（`MediaSemantics.IsRewritable == false`）走 `mkisofs + growisofs`：文件复制到 staging → `mkisofs -R -J -V <label>` 生成独立 ISO → 空白盘 `growisofs -Z /dev/sr0=<iso>`，已有会话 `growisofs -M`。
+- **追加关键点**：先用 `dvd+rw-mediainfo` 的候选（NWA → 各 Track Start → READ CAPACITY）逐个 `growisofs -dry-run -C 0,<候选> -M …` 验证，拿到 `cparm = "<start>,<next>"`；镜像必须再用 `mkisofs -C 0,<next>` **重建**，否则卷内 extent 从 LBA 0 起算，内核挂载会回退到第一会话（macOS 2.0.1–2.1.6 的同类缺陷已修）。
+- 可擦写介质（DVD-RW/+RW/RAM）仍走 `mkudffs` UDF 2.01 + 挂载写入。
+- 提权：GUI 普通用户运行，写盘时 `pkexec` 拉起 `--elevated-worker` 一次（`ElevatedWriteRunner`），worker 内跑完整写链路并回写 JSON 进度。
+- 已知环境约束：DVD-R 无法在 Linux 上按块设备挂载写入，只能走 growisofs；写前必须卸载自动挂载。
 
 ---
 
@@ -97,9 +115,11 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 | 2026-12-01 | growisofs `-M` + 包装 mkisofs | ✅ 第 2 会话，appendable，Free 4.50 GB |
 | 2026-12-01 | 应用内首会话 + 追加 | ✅ 应用内完成，`Sessions` 递增 |
 | 2026-12-01 | Windows 端读取 | ✅ 用户验证可见合并内容 |
-| 待定 | Kylin ARM64 | ⏳ |
+| 2026-12-02 | Kylin 读 26 会话盘（会话列表/展开/导出） | ✅ 导出 SHA-256 与源文件一致 |
+| 2026-12-02 | Kylin 在已有 26 会话盘上追加第 27、28 会话 | ✅ 追加成功，GUI 正常列出，导出无误 |
+| 2026-12-02 | macOS 读回 Kylin 追加后的盘（28 会话） | ✅ 会话 27/28 可见、可展开 |
 
-已知限制：macOS 只挂载第一会话（系统行为）；Windows 端读取需按 TOC 合并（资源管理器/我们的读取器均如此）。
+已知限制：macOS 只挂载第一会话（系统行为），Linux 内核同样默认第一会话、需 `sbsector=` 挂最后会话；Windows 端读取需按 TOC 合并（资源管理器/我们的读取器均如此）。
 
 ---
 
@@ -138,3 +158,16 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 - 首次写入仍走 `growisofs -Z ...=<镜像>` + `-use-the-force-luke=dao`。
 - 目录读取兼容两种 LBA：合并镜像内是绝对地址，独立镜像内相对会话起点（读取时按根目录 LBA 与会话起点比较自动加偏移）。
 - 已知限制：macOS / Linux 挂载第一会话，只有本软件能完整列出全部会话；DVD-R 每次写入会关闭会话，多会话盘的容量开销约每次 1–2 MB。
+
+## 快照 2026-12-02 · 2.1.11：麒麟端读取 + 写入闭环
+
+- **2.1.4** Linux 设备枚举改用 `dvd+rw-mediainfo`（状态：空白 / 可追加 / 已关闭），不再依赖 UDF 探测；`scripts/package-linux.sh` 修好 Avalonia 遥测任务在沙箱下的打包失败（`-p:UsedAvaloniaProducts=`）。
+- **2.1.5** 会话扫描接上 Linux：`scan-sessions` 子进程 + `dvd+rw-mediainfo` 轨道起点（macOS 先试 DiscRecording 再回退）。
+- **2.1.6** 麒麟 GL 驱动跑不动 Skia 合成（界面文字全为方块），Linux 默认 `X11RenderingMode.Software`（`SIMPLEBURN_RENDER=gpu` 可覆盖）。
+- **2.1.7** 读盘前先卸载 udisks2 自动挂载（否则 `dvd+rw-mediainfo` 打不开设备报 0 会话）。
+- **2.1.8** 会话列表接上 Linux 平台（此前只有 macOS 分支，Linux 恒为空）。
+- **2.1.9** 导出目录改用跨平台 `StorageProvider.OpenFolderPickerAsync`（原先直接调 macOS NSOpenPanel，Linux 上抛异常被吞）。
+- **2.1.10** 过滤 mediainfo 尾轨产生的"幽灵会话"；Linux 文本渲染开子像素抗锯齿。
+- **2.1.11** Linux 一次性介质写入：`mkisofs + growisofs -Z/-M`，追加镜像带 `-C 0,<新会话LBA>`；可擦写介质保留 UDF 路径。真机在 26 会话盘上追加成功，macOS 读回正常。
+
+剩余：Kylin 初始化 → macOS 追加、Windows 初始化 → macOS 追加；写后 SHA-256 校验增强。
