@@ -168,6 +168,62 @@ public class CommandArgumentTests
         Assert.Equal(expected, LinuxDiscService.NeedsPreFormat(media));
     }
 
+    [Fact]
+    public void LinuxMediaInfo_AppendableMultisession()
+    {
+        const string text =
+            "GET [CURRENT] CONFIGURATION:\n" +
+            " Mounted Media:         11h, DVD-R Sequential\n" +
+            "READ DISC INFORMATION:\n" +
+            " Disc status:           appendable\n" +
+            " Number of Sessions:    26\n" +
+            " State of Last Session: complete\n" +
+            " Number of Tracks:      26\n" +
+            "FABRICATED TOC:\n" +
+            " Track#1  :             16\n" +
+            " Track#27 :             505456";
+
+        var info = LinuxDiscService.ParseMediaInfo(text);
+
+        Assert.NotNull(info);
+        Assert.Equal("DVD-R Sequential", info!.MediaType);
+        Assert.Equal(26, info.Sessions);
+        Assert.False(info.Blank);
+        Assert.True(info.Appendable);
+    }
+
+    [Fact]
+    public void LinuxMediaInfo_BlankDisc()
+    {
+        const string text =
+            " Mounted Media:         11h, DVD-RW Restricted Overwrite\n" +
+            "READ DISC INFORMATION:\n" +
+            " Disc status:           blank\n" +
+            " Number of Sessions:    0";
+
+        var info = LinuxDiscService.ParseMediaInfo(text);
+
+        Assert.NotNull(info);
+        Assert.True(info!.Blank);
+        Assert.False(info.Appendable);
+        Assert.Equal(0, info.Sessions);
+    }
+
+    [Fact]
+    public void LinuxMediaInfo_ClosedDisc()
+    {
+        const string text = " Disc status:           complete\n Number of Sessions:    3";
+        var info = LinuxDiscService.ParseMediaInfo(text);
+        Assert.NotNull(info);
+        Assert.False(info!.Appendable);
+        Assert.False(info.Blank);
+        Assert.Equal(3, info.Sessions);
+    }
+
+    [Fact]
+    public void LinuxMediaInfo_Garbage_ReturnsNull() =>
+        Assert.Null(LinuxDiscService.ParseMediaInfo("no optical device here"));
+
     // ---------- Windows ----------
 
     [Fact]

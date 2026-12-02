@@ -393,7 +393,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public async Task LoadSessionsAsync()
     {
         var device = SelectedDevice;
-        if (!PlatformHelper.IsMacOS) return;
+        // 会话扫描走独立子进程裸读设备（IsoSessionReader.RunCliScan），macOS / Linux 通用；
+        // Windows 的盘符模型暂不支持，直接跳过。
+        if (!PlatformHelper.IsMacOS && !PlatformHelper.IsLinux) return;
         if (device is null) return;   // 刷新间隙保持上次列表，真正没盘时由 ApplyDevices 清空
         if (device.Sessions == 0)
         {

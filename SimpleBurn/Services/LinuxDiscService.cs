@@ -47,45 +47,100 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
 
         foreach (string dev in candidates.OrderBy(p => p, StringComparer.Ordinal))
         {
-            string media = ReadMediaType(dev);
             long capacity = ReadCapacity(dev);
-            bool hasMedia = !string.IsNullOrWhiteSpace(media) && capacity > 0;
+            var info = QueryMediaInfo(dev);
 
-            var device = new DiscDevice
+            if (capacity <= 0 && info is null)
+            {
+                result.Add(new DiscDevice
+                {
+                    DevicePath = dev,
+                    DisplayName = $"（{Path.GetFileName(dev)}）",
+                    State = DiscState.NoDisc,
+                });
+                continue;
+            }
+
+            string media = info?.MediaType is { Length: > 0 } kind ? kind : ReadMediaType(dev);
+            if (string.IsNullOrWhiteSpace(media)) media = "光盘";
+
+            DiscState state;
+            int sessions;
+            if (info is not null)
+            {
+                // 与 macOS 用 drutil 同一思路：只问光驱（dvd+rw-mediainfo），不裸读设备、不需要 root。
+                // 有会话且仍可追加 → 视为"可直接追加"（沿用 ReadyUdf201 这个历史状态名）；
+                // 会话已关闭 → 只读（NotRewritable）；空白盘 → Blank。
+                sessions = info.Sessions;
+                state = info.Blank
+                    ? DiscState.Blank
+                    : info.Appendable
+                        ? DiscState.ReadyUdf201
+                        : DiscState.NotRewritable;
+            }
+            else
+            {
+                // 工具缺失时退回裸读探测（旧口径：UDF 2.01 可直接追加，其他文件系统需确认格式化）。
+                sessions = 0;
+                var probe = ProbeRaw(dev);
+                state = probe.Kind switch
+                {
+                    ProbeKind.Udf201 => DiscState.ReadyUdf201,
+                    ProbeKind.UdfOther => DiscState.NeedsFormat,
+                    ProbeKind.NonUdfData => DiscState.NeedsFormat,
+                    ProbeKind.Blank => DiscState.Blank,
+                    _ => DiscState.NoDisc,
+                };
+            }
+
+            if (capacity <= 0)
+                capacity = MediaSemantics.NominalCapacityBytes(media);
+
+            result.Add(new DiscDevice
             {
                 DevicePath = dev,
                 DisplayName = $"{media}（{Path.GetFileName(dev)}）",
                 MediaType = media,
                 CapacityBytes = capacity,
-                State = hasMedia ? DiscState.Blank : DiscState.NoDisc
-            };
-            if (!hasMedia) { result.Add(device); continue; }
-
-            var probe = ProbeRaw(dev);
-            switch (probe.Kind)
-            {
-                case ProbeKind.Udf201:
-                    device.State = DiscState.ReadyUdf201;
-                    device.VolumeLabel = probe.VolumeLabel;
-                    break;
-                case ProbeKind.UdfOther:
-                case ProbeKind.NonUdfData:
-                    device.State = DiscState.NeedsFormat;
-                    break;
-                case ProbeKind.Blank:
-                    device.State = DiscState.Blank;
-                    break;
-                default:
-                    device.State = DiscState.NoDisc;
-                    break;
-            }
-
-            if (!MediaSemantics.IsRewritable(media) && device.State != DiscState.NoDisc)
-                device.State = DiscState.NotRewritable;
-
-            result.Add(device);
+                Sessions = sessions,
+                State = state,
+            });
         }
         return result;
+    }
+
+    /// <summary>
+    /// dvd+rw-mediainfo 的输出解析结果：介质类型、会话数、是否空白、是否仍可追加。
+    /// （macOS 的 drutil status 对应物；麒麟自带 dvd+rw-tools。）
+    /// </summary>
+    internal sealed record MediaInfo(string MediaType, int Sessions, bool Blank, bool Appendable);
+
+    internal static MediaInfo? ParseMediaInfo(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        var media = Regex.Match(text, @"Mounted Media:\s*\S+,\s*(.+)");
+        var status = Regex.Match(text, @"Disc status:\s*(\w+)");
+        var sessions = Regex.Match(text, @"Number of Sessions:\s*(\d+)");
+        if (!sessions.Success && !status.Success) return null;
+
+        int count = sessions.Success && int.TryParse(sessions.Groups[1].Value, out int n) ? n : 0;
+        string kind = status.Success ? status.Groups[1].Value : string.Empty;
+        return new MediaInfo(
+            media.Success ? media.Groups[1].Value.Trim() : string.Empty,
+            count,
+            count == 0 || kind.Contains("blank", StringComparison.OrdinalIgnoreCase),
+            kind.Contains("appendable", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static MediaInfo? QueryMediaInfo(string device)
+    {
+        string tool;
+        try { tool = ResolveTool("dvd+rw-mediainfo", "/usr/bin/dvd+rw-mediainfo"); }
+        catch { return null; }
+        var (code, output) = RunCapture(tool, device);
+        if (code != 0 && string.IsNullOrWhiteSpace(output)) return null;
+        return ParseMediaInfo(output);
     }
 
     private static ProbeResult ProbeRaw(string device)
