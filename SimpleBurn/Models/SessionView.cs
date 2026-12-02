@@ -51,6 +51,7 @@ public sealed class SessionFileItem : INotifyPropertyChanged
     public required string Path { get; init; }
     public long SizeBytes { get; init; }
     public string Name => System.IO.Path.GetFileName(Path);
+    public string Badge => DiskEntry.BadgeFor(Name);
     public string SizeText => SizeBytes <= 0 ? string.Empty : SizeBytes >= 1024 * 1024
         ? $"{SizeBytes / 1024.0 / 1024.0:0.#} MB"
         : $"{Math.Max(1, SizeBytes / 1024)} KB";
