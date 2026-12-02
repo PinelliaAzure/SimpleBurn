@@ -345,7 +345,7 @@ internal static class MacGrowisofsDriver
     /// 作为候选，用 -dry-run 逐个验证（不写盘，很快），第一个通过的就是下一会话地址。
     /// </summary>
     public static async Task<string?> ResolveAppendAddressAsync(
-        string rawDevice, string isoPath, Action<string> logLine, CancellationToken ct)
+        string rawDevice, string isoPath, Action<string> logLine, CancellationToken ct, int nextHint = 0)
     {
         isoPath = Canonicalize(isoPath);
         MediaState? state = QueryMediaState(rawDevice);
@@ -363,13 +363,24 @@ internal static class MacGrowisofsDriver
         if (state.CapacityBlocks > 0 && !candidates.Contains(state.CapacityBlocks))
             candidates.Add(state.CapacityBlocks);
 
+        if (nextHint > 0 && !candidates.Contains(nextHint))
+            candidates.Insert(0, nextHint);
+
+        // -C 的第一个值是"上一会话/轨道起点"：Linux 的 growisofs 会拿它跟设备 TOC 核对，
+        // 传 0（首轨起点）在麒麟上会被拒；优先用最后一个会话起点，再退回首轨起点。
+        int lastSession = LastSessionStart(state);
+        var startCandidates = new List<int> { lastSession };
+        if (state.TrackStarts.Count > 0 && state.TrackStarts[0] != lastSession)
+            startCandidates.Add(state.TrackStarts[0]);
+
         string exe = ResolveTool(GrowisofsTool);
         // mediainfo 刚打开过设备，稍等系统释放句柄，否则 growisofs 立刻打开会拿到 ENOENT。
         await Task.Delay(3000, ct).ConfigureAwait(false);
+        foreach (int start in startCandidates)
         foreach (int next in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            string cparm = $"{state.TrackStarts[0]},{next}";
+            string cparm = $"{start},{next}";
             try
             {
                 var psi = new ProcessStartInfo(exe)
@@ -404,6 +415,15 @@ internal static class MacGrowisofsDriver
             }
             catch (OperationCanceledException) { throw; }
             catch { /* 换下一个候选 */ }
+        }
+
+        // dry-run 全部被拒但 mediainfo 给了 Next Writable Address：按它写，growisofs 落笔前
+        // 仍会自己核对 -C，不匹配会立刻报错（不会写坏盘），比静默退回"合并模式"好。
+        if (state.NextWritableAddress > 0)
+        {
+            string cparm = $"{lastSession},{state.NextWritableAddress}";
+            logLine($"dry-run 未通过，按 mediainfo 的 NWA 直接使用 -C {cparm}（由 growisofs 落笔前自行校验）");
+            return cparm;
         }
         return null;
     }

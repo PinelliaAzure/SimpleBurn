@@ -104,7 +104,12 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
 
             // DVD-R 等一次性介质的固定标称容量比 blockdev 报的值可靠（内核常只报已写区）。
             long nominal = MediaSemantics.NominalCapacityBytes(media);
-            long used = info is { TrackEndBlock: > 0 } ? (long)info.TrackEndBlock * 2048 : 0;
+            // 已用空间优先用 Next Writable Address（下一个可写位置），轨道结束 LBA 用兜底。
+            long used = info is { NextWritableAddress: > 0 }
+                ? (long)info.NextWritableAddress * 2048
+                : info is { TrackEndBlock: > 0 }
+                    ? (long)info.TrackEndBlock * 2048
+                    : 0;
             if (nominal > 0) capacity = Math.Max(capacity, nominal);
             if (capacity <= 0) capacity = nominal;
             if (used > capacity) used = capacity;
@@ -129,7 +134,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// （macOS 的 drutil status 对应物；麒麟自带 dvd+rw-tools。）
     /// </summary>
     /// <param name="TrackEndBlock">最后一个轨道的结束 LBA（Track Start + Track Size），用于估算已用空间。</param>
-    internal sealed record MediaInfo(string MediaType, int Sessions, bool Blank, bool Appendable, int TrackEndBlock = 0);
+    internal sealed record MediaInfo(string MediaType, int Sessions, bool Blank, bool Appendable,
+        int TrackEndBlock = 0, int NextWritableAddress = 0);
 
     internal static MediaInfo? ParseMediaInfo(string? text)
     {
@@ -157,12 +163,16 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             }
         }
 
+        var nwa = Regex.Match(text, @"Next Writable Address:\s*(\d+)(?:\*2KB)?");
+        int nwaBlocks = nwa.Success && int.TryParse(nwa.Groups[1].Value, out int nb) ? nb : 0;
+
         return new MediaInfo(
             media.Success ? media.Groups[1].Value.Trim() : string.Empty,
             count,
             count == 0 || kind.Contains("blank", StringComparison.OrdinalIgnoreCase),
             kind.Contains("appendable", StringComparison.OrdinalIgnoreCase),
-            trackEnd);
+            trackEnd,
+            nwaBlocks);
     }
 
     private static MediaInfo? QueryMediaInfo(string device)
@@ -497,14 +507,32 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             }
             else
             {
-                progress.Report(Stage(40, "读盘中", "解析可追加位置", 0, total, sw));
+                // 追加位置解析要用 growisofs -dry-run 校验，而它需要一个真实存在的镜像文件，
+                // 所以先按偏移 0 打一份镜像（解析成功后再按 -C 重建）。
+                progress.Report(Stage(40, "生成镜像", "打包本次文件（偏移 0）", total, total, sw));
+                await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                    line => AppLogger.Info(line), ct).ConfigureAwait(false);
+
+                progress.Report(Stage(43, "读盘中", "解析可追加位置", 0, total, sw));
+                var media = QueryMediaInfo(device);
+                int nwa = media?.NextWritableAddress ?? 0;
+                AppLogger.Info($"追加解析：会话={media?.Sessions ?? -1} NWA={nwa} 轨道结束={media?.TrackEndBlock ?? 0}");
                 string? cparm = await MacGrowisofsDriver
-                    .ResolveAppendAddressAsync(device, isoPath, line => AppLogger.Info(line), ct)
+                    .ResolveAppendAddressAsync(device, isoPath, line => AppLogger.Info(line), ct, nwa)
                     .ConfigureAwait(false);
 
                 if (cparm is null)
                 {
-                    // 盘上 TOC 无法直接映射时回退合并模式：growisofs 自己读旧会话算 -C。
+                    // 合并模式会让新会话的目录树包含上一会话全部文件，容易被误认为"多刻了文件"；
+                    // Linux 上直接报错，让用户发日志定位，而不是静默换模式。
+                    if (OperatingSystem.IsLinux())
+                    {
+                        throw new InvalidOperationException(
+                            "无法解析这张光盘的追加位置，为避免合并写入已停止（不会写坏盘）。"
+                            + "请把 ~/.config/SimpleBurn/simpleburn.log 发给我们；临时可用空白盘写入。");
+                    }
+
+                    // macOS 上 TOC 无法直接映射时回退合并模式：growisofs 自己读旧会话算 -C。
                     writtenSessionStart = -1;
                     progress.Report(Stage(42, "读盘中", "回退合并模式（重读旧会话）", 0, total, sw));
                     await MacGrowisofsDriver.BurnAsync(device, staging, volumeLabel, append: true,
