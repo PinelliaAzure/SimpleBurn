@@ -30,18 +30,54 @@ public partial class SettingsWindow : Window
         if (name == "diagnostics") _ = RunDiagnosticsAsync();
     }
 
+    private void OnToggleDetailClick(object? sender, RoutedEventArgs e)
+    {
+        if (DiagReport is null || BtnDetailToggle is null) return;
+        bool expand = !DiagReport.IsVisible;
+        DiagReport.IsVisible = expand;
+        BtnDetailToggle.Content = expand ? "收起详细信息" : "展开详细信息";
+    }
+
+    private string BuildSummary(string report)
+    {
+        string system = FirstValue(report, "系统：");
+        string growisofs = FirstValue(report, "growisofs 就绪：");
+        string drive = Vm?.DriveSummaryText ?? "未检测到驱动器";
+        string disc = Vm is null ? "暂无" : $"{Vm.SessionsInfoText} · {Vm.StatusTitle}";
+        string last = Vm?.LastWriteText ?? "—";
+        return $"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n" +
+               $"系统：{(string.IsNullOrWhiteSpace(system) ? "未知" : system)}\n" +
+               $"驱动器：{drive}\n" +
+               $"光盘：{disc}\n" +
+               $"growisofs：{(string.IsNullOrWhiteSpace(growisofs) ? "未知" : growisofs == "是" ? "可用" : growisofs == "否" ? "不可用" : growisofs)}\n" +
+               $"上次写入：{last}";
+    }
+
+    private static string FirstValue(string report, string prefix)
+    {
+        foreach (string line in report.Split('\n'))
+        {
+            string t = line.Trim();
+            if (t.StartsWith(prefix, StringComparison.Ordinal))
+                return t[prefix.Length..].Trim();
+        }
+        return string.Empty;
+    }
+
     private async System.Threading.Tasks.Task RunDiagnosticsAsync()
     {
         if (DiagReport is null) return;
-        DiagReport.Text = "正在收集诊断信息…";
+        DiagReportText.Text = "正在收集诊断信息…";
         try
         {
             string report = await System.Threading.Tasks.Task.Run(DoctorService.Run);
-            DiagReport.Text = report;
+            DiagReportText.Text = report;
+            DiagSummary.Text = BuildSummary(report);
         }
         catch (Exception ex)
         {
-            DiagReport.Text = $"诊断失败：{ex.Message}";
+            DiagReportText.Text = $"诊断失败：{ex.Message}";
+            DiagSummary.Text = $"诊断失败：{ex.Message}";
         }
     }
 

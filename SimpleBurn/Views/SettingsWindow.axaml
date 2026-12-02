@@ -128,13 +128,25 @@
             </Grid>
           </StackPanel>
 
-          <TextBox Grid.Row="2" x:Name="DiagReport"
-                   IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
-                   FontFamily="Menlo, Consolas, monospace" FontSize="10.5"
-                   Background="{DynamicResource FieldBg}" BorderThickness="0" CornerRadius="8"
-                   Padding="10" Margin="0,12,0,0"
-                   VerticalAlignment="Stretch" VerticalContentAlignment="Top"
-                   Text="正在收集诊断信息…" />
+          <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*" Margin="0,12,0,0">
+            <Border Grid.Row="0" Background="{DynamicResource FieldBg}" CornerRadius="8" Padding="12,10">
+              <SelectableTextBlock x:Name="DiagSummary" FontSize="10.8" LineHeight="19"
+                                   Text="正在收集诊断信息…" TextWrapping="Wrap" />
+            </Border>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
+              <TextBlock Grid.Column="0" Classes="caption" FontSize="10" VerticalAlignment="Center"
+                         Text="详细报告包含系统组件、驱动命令输出与权限检查，仅在需要反馈问题时展开。" TextWrapping="Wrap" />
+              <Button Grid.Column="1" x:Name="BtnDetailToggle" Classes="secondary" Content="展开详细信息" FontSize="10.5"
+                      Padding="10,3" Click="OnToggleDetailClick" VerticalAlignment="Center" />
+            </Grid>
+            <Border Grid.Row="2" x:Name="DiagReport" IsVisible="False" Margin="0,8,0,0"
+                    Background="{DynamicResource FieldBg}" CornerRadius="8" Padding="10">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <SelectableTextBlock x:Name="DiagReportText" FontFamily="Menlo, Consolas, monospace"
+                                     FontSize="10.5" TextWrapping="Wrap" />
+              </ScrollViewer>
+            </Border>
+          </Grid>
         </Grid>
       </Border>
 
