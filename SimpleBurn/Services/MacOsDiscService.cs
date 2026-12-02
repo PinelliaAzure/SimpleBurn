@@ -208,7 +208,25 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     else
                     {
                         string[] parts = cparm.Split(',');
-                        if (parts.Length == 2 && int.TryParse(parts[1], out int nextStart)) writtenSessionStart = nextStart;
+                        int nextStart = 0;
+                        if (parts.Length == 2 && int.TryParse(parts[1], out int parsed) && parsed > 0)
+                        {
+                            nextStart = parsed;
+                            writtenSessionStart = parsed;
+                        }
+
+                        // 关键：镜像内 extent 必须按新会话起点偏移（mkisofs -C 0,<LBA>）。
+                        // 不带 -C 的镜像 extent 从 LBA 0 起算，烧到中间会话后卷根会指回盘头旧数据，
+                        // 挂载只看到第一会话里的东西（实测 sess1.bin）。
+                        if (nextStart > 0)
+                        {
+                            AppLogger.Info($"按新会话起点 LBA {nextStart} 重建镜像（mkisofs -C 0,{nextStart}）");
+                            progress.Report(Stage(42, "生成镜像", $"按会话起点 LBA {nextStart} 偏移打包", total, total, sw));
+                            await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                                    line => AppLogger.Info(line), ct, nextStart)
+                                .ConfigureAwait(false);
+                        }
+
                         await BurnIndependentWithRetryAsync(block, raw, isoPath, true, cparm, progress, sw, ct, request.Speed)
                             .ConfigureAwait(false);
                     }

@@ -187,6 +187,29 @@ internal static class MacGrowisofsDriver
     internal static IReadOnlyList<string> BuildIsoBurnArguments(string rawDevice, string isoPath, int speed = 0) =>
         WithSpeed(speed, ["-Z", $"{rawDevice}={isoPath}"]);
 
+    /// <summary>
+    /// 独立会话镜像的 mkisofs 参数。sessionStartLba &gt; 0 时加 <c>-C 0,&lt;LBA&gt;</c>：
+    /// 镜像内所有 extent 按"即将落盘的会话起点"偏移，否则卷根仍指向 LBA 0 附近，
+    /// 挂载时看到的是盘头旧会话的数据（实测就是 sess1.bin）。
+    /// </summary>
+    internal static IReadOnlyList<string> BuildIsoArguments(
+        string staging, string volumeLabel, string isoPath, int sessionStartLba = 0)
+    {
+        var args = new List<string>
+        {
+            "-R", "-J", "-V", SanitizeLabel(volumeLabel), "-input-charset", "utf-8",
+        };
+        if (sessionStartLba > 0)
+        {
+            args.Add("-C");
+            args.Add($"0,{sessionStartLba}");
+        }
+        args.Add("-o");
+        args.Add(isoPath);
+        args.Add(staging);
+        return args;
+    }
+
     /// <summary>速度 > 0 时在最前面加 -speed 参数（growisofs 选项要放在 -Z/-M 之前）。</summary>
     internal static IReadOnlyList<string> WithSpeed(int speed, IReadOnlyList<string> args)
     {
@@ -264,7 +287,7 @@ internal static class MacGrowisofsDriver
     /// <summary>独立会话：先用 mkisofs 生成只含本次文件的镜像（不合并旧会话）。</summary>
     internal static async Task BuildIsoAsync(
         string staging, string volumeLabel, string isoPath,
-        Action<string> logLine, CancellationToken ct)
+        Action<string> logLine, CancellationToken ct, int sessionStartLba = 0)
     {
         string mkisofs = ResolveTool(MkisofsTool);
         var psi = new ProcessStartInfo(mkisofs)
@@ -274,11 +297,7 @@ internal static class MacGrowisofsDriver
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (string a in new[]
-                 {
-                     "-R", "-J", "-V", volumeLabel, "-input-charset", "utf-8",
-                     "-o", isoPath, staging
-                 })
+        foreach (string a in BuildIsoArguments(staging, volumeLabel, isoPath, sessionStartLba))
             psi.ArgumentList.Add(a);
 
         logLine("生成镜像：把本次文件打包成独立会话（不读取盘上旧内容）。");

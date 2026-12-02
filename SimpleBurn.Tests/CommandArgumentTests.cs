@@ -38,6 +38,34 @@ public class CommandArgumentTests
     }
 
     [Fact]
+    public void MacGrowisofs_IsoImage_WithoutSessionStart_NoOffset()
+    {
+        var args = MacGrowisofsDriver.BuildIsoArguments("/tmp/stage", "simpleburn", "/tmp/session.iso").ToArray();
+
+        // 空白盘/首会话：extent 从 LBA 0 起算，不能带 -C。
+        Assert.DoesNotContain("-C", args);
+        Assert.Contains("-J", args);
+        Assert.Equal("SIMPLEBURN", args[args.ToList().IndexOf("-V") + 1]);
+        Assert.Equal("/tmp/session.iso", args[args.ToList().IndexOf("-o") + 1]);
+        Assert.Equal("/tmp/stage", args[^1]);
+    }
+
+    [Fact]
+    public void MacGrowisofs_IsoImage_WithSessionStart_OffsetsExtents()
+    {
+        var args = MacGrowisofsDriver.BuildIsoArguments("/tmp/stage", "simpleburn", "/tmp/session.iso", 475072).ToArray();
+        var list = args.ToList();
+
+        // 关键不变量：烧进第 N 会话的镜像必须带 -C 0,<该会话起点>，
+        // 否则卷根仍指向盘头旧会话的数据（实测挂载只看到 sess1.bin）。
+        int cIndex = list.IndexOf("-C");
+        Assert.True(cIndex >= 0, "镜像必须带 -C 0,<新会话起点>");
+        Assert.Equal("0,475072", args[cIndex + 1]);
+        Assert.True(cIndex < list.IndexOf("-o"), "-C 必须在 -o 之前");
+        Assert.DoesNotContain("-dvd-compat", args);
+    }
+
+    [Fact]
     public void MacGrowisofs_WrapperRedirectsStdinImageToTempFile()
     {
         string script = MacGrowisofsDriver.BuildMkisofsWrapperScript("/opt/homebrew/bin/mkisofs", "/dev/rdisk4");
