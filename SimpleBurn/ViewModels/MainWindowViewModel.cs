@@ -43,8 +43,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     /// <summary>「最近会话」卡片：光盘上最近一次会话里的文件。</summary>
     public ObservableCollection<DiskEntry> RecentEntries { get; } = new();
 
-    /// <summary>除最近会话之外的历史会话（会话面板，可展开、可整会话导出）。</summary>
-    public ObservableCollection<SessionView> EarlierSessions { get; } = new();
+    /// <summary>光盘上的全部会话（最新在前，默认只展开最新一个）。</summary>
+    public ObservableCollection<SessionView> AllSessions { get; } = new();
 
     private bool _diskIconView = true;
     /// <summary>盘上文件用图标视图（Finder 式）；false 为列表。</summary>
@@ -509,34 +509,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         Raise(nameof(RecentSelectedCount));
         Raise(nameof(RecentSelectedText));
 
-        EarlierSessions.Clear();
-        foreach (var session in Sessions.OrderByDescending(x => x.Index).Skip(1))
+        AllSessions.Clear();
+        foreach (var session in Sessions.OrderByDescending(x => x.Index))
         {
-            var view = new SessionView { Session = session };
+            var view = new SessionView { Session = session, IsExpanded = AllSessions.Count == 0 };
             foreach (string rel in session.Files)
                 view.Files.Add(new SessionFileItem { Path = rel });
-            EarlierSessions.Add(view);
+            AllSessions.Add(view);
         }
-        Raise(nameof(HasEarlierSessions));
-        Raise(nameof(EarlierToggleText));
-        Raise(nameof(EarlierSummaryText));
+        Raise(nameof(HasSessions));
+        Raise(nameof(SessionsSummaryText));
     }
 
-    public bool HasEarlierSessions => EarlierSessions.Count > 0;
+    public string SessionsSummaryText =>
+        $"{Sessions.Count} 个会话 · {Sessions.Sum(x => x.Files.Count)} 个文件";
 
-    public string EarlierToggleText => IsEarlierExpanded
-        ? $"之前会话 · {EarlierSessions.Count} 个（收起）"
-        : $"之前会话 · {EarlierSessions.Count} 个（展开）";
-
-    public string EarlierSummaryText =>
-        EarlierSessions.Count == 0 ? "没有更早的会话" : $"{EarlierSessions.Count} 个会话，共 {Sessions.Sum(x => x.Files.Count)} 个文件条目";
-
-    private bool _isEarlierExpanded;
-    public bool IsEarlierExpanded
-    {
-        get => _isEarlierExpanded;
-        set { _isEarlierExpanded = value; Raise(nameof(IsEarlierExpanded)); Raise(nameof(EarlierToggleText)); }
-    }
 
     /// <summary>导出某个历史会话：勾选了文件就只导勾选的，否则整会话导出。</summary>
     public async Task ExportEarlierAsync(SessionView view, string targetDir, CancellationToken ct = default)

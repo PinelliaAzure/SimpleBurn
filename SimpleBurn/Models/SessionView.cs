@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -14,6 +15,15 @@ public sealed class SessionView : INotifyPropertyChanged
     public string VolumeLabel => Session.VolumeLabel;
     public string Summary => Session.Summary;
     public string FilesPreview => Session.FilesPreview;
+    public string RecordedAt => Session.RecordedAt;
+    public string FilesCountText => $"{Files.Count} 个文件";
+    public string Chevron => IsExpanded ? "▾" : "▸";
+    public string TimeText => RecordedAt.Length >= 16 ? RecordedAt[11..16] : RecordedAt;
+    public string SizeText => Session.SizeBytes >= 1024L * 1024 * 1024
+        ? $"{Session.SizeBytes / 1024.0 / 1024.0 / 1024.0:0.#} GB"
+        : Session.SizeBytes >= 1024L * 1024
+            ? $"{Session.SizeBytes / 1024.0 / 1024.0:0.#} MB"
+            : $"{Math.Max(1, Session.SizeBytes / 1024)} KB";
     public ObservableCollection<SessionFileItem> Files { get; } = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -24,7 +34,7 @@ public sealed class SessionView : INotifyPropertyChanged
     public bool IsExpanded
     {
         get => _expanded;
-        set { _expanded = value; Raise(); Raise(nameof(ExpandHint)); }
+        set { _expanded = value; Raise(); Raise(nameof(ExpandHint)); Raise(nameof(Chevron)); }
     }
 
     public string ExpandHint => IsExpanded ? "收起" : "选择文件";

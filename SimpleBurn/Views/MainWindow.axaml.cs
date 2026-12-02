@@ -130,8 +130,15 @@ public partial class MainWindow : Window
         if (file is not null) Vm.RemoveFile(file);
     }
 
-    private void OnToggleEarlierClick(object? sender, RoutedEventArgs e)
-        => Vm.IsEarlierExpanded = !Vm.IsEarlierExpanded;
+    private void OnSelectAllRecentSessionClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm.AllSessions.FirstOrDefault() is { } recent) recent.SelectAll(true);
+    }
+
+    private void OnEarlierSessionToggleClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SessionView view }) view.IsExpanded = !view.IsExpanded;
+    }
 
     private async void OnExportEarlierSessionClick(object? sender, RoutedEventArgs e)
     {

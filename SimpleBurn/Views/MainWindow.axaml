@@ -199,106 +199,65 @@
             </StackPanel>
           </Border>
 
-          <!-- 最近会话 -->
+          <!-- 光盘上的会话：按会话分组，最新默认展开 -->
           <Border Grid.Row="2" Classes="card" Padding="14,12">
-            <Grid RowDefinitions="Auto,10,Auto,*,Auto">
+            <Grid RowDefinitions="Auto,10,*,Auto">
               <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
-                <TextBlock Grid.Column="0" Classes="cardtitle" Text="最近会话" />
-                <TextBlock Grid.Column="1" Classes="caption" Text="{Binding RecentSummaryText}"
+                <TextBlock Grid.Column="0" Classes="cardtitle" Text="光盘上的会话" />
+                <TextBlock Grid.Column="1" Classes="caption" Text="{Binding SessionsSummaryText}"
                            Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="11.5"
-                        Content="导出" Click="OnExportRecentClick"
+                <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="11"
+                        Content="全选最近会话" Click="OnSelectAllRecentSessionClick"
                         IsEnabled="{Binding HasSessions, Mode=OneWay}" />
               </Grid>
 
-              <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding RecentEntries}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="models:DiskEntry">
-                      <Border Padding="6,5" CornerRadius="6" Background="Transparent"
-                              PointerPressed="OnDiscFilePointerPressed"
-                              PointerMoved="OnDiscFilePointerMoved"
-                              PointerReleased="OnDiscFilePointerReleased">
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-                          <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
-                          <Border Grid.Column="1" Width="26" Height="20" CornerRadius="5"
-                                  Background="{DynamicResource FieldBg}" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Badge}" FontSize="8.5" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          </Border>
-                          <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"
-                                     Margin="8,0" FontSize="12" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Grid.Column="3" Classes="caption" Text="{Binding SizeText}" VerticalAlignment="Center" />
-                        </Grid>
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-
-              <StackPanel Grid.Row="4" IsVisible="{Binding HasSessions, Mode=OneWay}">
-                <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,8,0,0" />
-                <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-                  <TextBlock Grid.Column="0" Classes="caption" Text="{Binding RecentSelectedText}" />
-                  <TextBlock Grid.Column="1" Classes="caption" Text="未勾选时导出整个会话"
-                             Foreground="{DynamicResource TextSecondary}" />
-                </Grid>
-              </StackPanel>
-
-              <StackPanel Grid.Row="3" Spacing="10" Margin="2,4,2,0"
-                          IsVisible="{Binding HasSessions, Converter={StaticResource FalseConverter}}">
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Opacity="0.55">
-                  <Border Grid.Column="0" Width="14" Height="14" CornerRadius="4" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="1" Width="26" Height="18" CornerRadius="5" Margin="8,0" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="2" Width="120" Height="10" CornerRadius="5" VerticalAlignment="Center" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="3" Width="40" Height="10" CornerRadius="5" Background="{DynamicResource FieldBg}" />
-                </Grid>
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Opacity="0.4">
-                  <Border Grid.Column="0" Width="14" Height="14" CornerRadius="4" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="1" Width="26" Height="18" CornerRadius="5" Margin="8,0" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="2" Width="96" Height="10" CornerRadius="5" VerticalAlignment="Center" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="3" Width="34" Height="10" CornerRadius="5" Background="{DynamicResource FieldBg}" />
-                </Grid>
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Opacity="0.28">
-                  <Border Grid.Column="0" Width="14" Height="14" CornerRadius="4" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="1" Width="26" Height="18" CornerRadius="5" Margin="8,0" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="2" Width="140" Height="10" CornerRadius="5" VerticalAlignment="Center" Background="{DynamicResource FieldBg}" />
-                  <Border Grid.Column="3" Width="44" Height="10" CornerRadius="5" Background="{DynamicResource FieldBg}" />
-                </Grid>
-                <TextBlock Classes="caption" Text="这张盘还没有会话，本次写入会是第 1 个" Margin="0,6,0,0" />
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <!-- 之前会话（历史会话，可展开、整会话导出） -->
-          <Border Grid.Row="4" Classes="card" Padding="14,10"
-                  IsVisible="{Binding HasEarlierSessions, Mode=OneWay}">
-            <StackPanel Spacing="8">
-              <Button Classes="ghost" Padding="0" MinHeight="0" Height="22"
-                      HorizontalAlignment="Left" HorizontalContentAlignment="Left"
-                      FontSize="12" FontWeight="SemiBold"
-                      Content="{Binding EarlierToggleText}" Click="OnToggleEarlierClick" />
-              <TextBlock Classes="caption" Text="{Binding EarlierSummaryText}"
-                         IsVisible="{Binding IsEarlierExpanded, Converter={StaticResource FalseConverter}}" />
-              <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"
-                            IsVisible="{Binding IsEarlierExpanded, Mode=OneWay}">
-                <ItemsControl ItemsSource="{Binding EarlierSessions}">
+              <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding AllSessions}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="models:SessionView">
-                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
-                        <TextBlock Grid.Column="0" Classes="caption"
-                                   Text="{Binding Index, StringFormat='会话 {0}'}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Classes="caption" Margin="10,0"
-                                   Text="{Binding Summary}" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                        <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="11"
-                                Content="导出" Tag="{Binding}" Click="OnExportEarlierSessionClick" />
-                      </Grid>
+                      <StackPanel Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+                          <Button Grid.Column="0" Classes="ghost" Padding="0" MinHeight="0" Height="26"
+                                  HorizontalContentAlignment="Left" Tag="{Binding}"
+                                  Click="OnEarlierSessionToggleClick">
+                            <TextBlock FontSize="12" FontWeight="SemiBold">
+                              <Run Text="{Binding Chevron}" />
+                              <Run Text=" " />
+                              <Run Text="{Binding Index, StringFormat='会话 {0}'}" />
+                            </TextBlock>
+                          </Button>
+                          <TextBlock Grid.Column="1" Classes="caption" Margin="8,0,0,0" VerticalAlignment="Center"
+                                     Text="{Binding TimeText}" />
+                          <TextBlock Grid.Column="2" Classes="caption" Margin="10,0,0,0" VerticalAlignment="Center"
+                                     Text="{Binding FilesCountText}" />
+                          <TextBlock Grid.Column="3" Classes="caption" Margin="10,0,0,0" VerticalAlignment="Center"
+                                     Text="{Binding SizeText}" />
+                          <Button Grid.Column="5" Classes="ghost" Padding="6,2" FontSize="11"
+                                  Content="导出" Tag="{Binding}" Click="OnExportEarlierSessionClick" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Files}" Margin="18,2,0,0"
+                                      IsVisible="{Binding IsExpanded, Mode=OneWay}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:SessionFileItem">
+                              <Grid ColumnDefinitions="Auto,*" Margin="0,3">
+                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11.5"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </ScrollViewer>
-            </StackPanel>
+
+              <StackPanel Grid.Row="2" Spacing="10" Margin="2,4,2,0"
+                          IsVisible="{Binding HasSessions, Converter={StaticResource FalseConverter}}">
+                <TextBlock Classes="caption" Text="这张盘还没有会话，本次写入会是第 1 个" />
+              </StackPanel>
+            </Grid>
           </Border>
         </Grid>
       </Grid>
