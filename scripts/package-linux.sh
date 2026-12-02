@@ -6,7 +6,7 @@ RID="${1:-linux-arm64}"
 VERSION=$(grep -o '<Version>[^<]*' SimpleBurn/SimpleBurn.csproj | head -1 | cut -d'>' -f2)
 OUT="dist/SimpleBurn-$VERSION-$RID"
 rm -rf "$OUT" && mkdir -p "$OUT"
-dotnet publish SimpleBurn/SimpleBurn.csproj -c Release -r "$RID" --self-contained true -o "$OUT/app"
+dotnet publish SimpleBurn/SimpleBurn.csproj -c Release -p:UsedAvaloniaProducts= -p:NuGetAudit=false -r "$RID" --self-contained true -o "$OUT/app"
 chmod +x "$OUT/app/SimpleBurn"
 cp scripts/linux-probe.sh "$OUT/"
 cat > "$OUT/README.txt" <<TXT

@@ -50,7 +50,9 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             long capacity = ReadCapacity(dev);
             var info = QueryMediaInfo(dev);
 
-            if (capacity <= 0 && info is null)
+            // 空光驱：blockdev 拿不到容量、光驱也没报告任何会话（mediainfo 也会给 0 会话）。
+            bool hasMedia = capacity > 0 || (info is not null && info.Sessions > 0);
+            if (!hasMedia)
             {
                 result.Add(new DiscDevice
                 {
