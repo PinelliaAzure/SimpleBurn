@@ -816,7 +816,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     }
 
     private IReadOnlyList<DiscSession>? ReadSessionsCore(string devicePath, int expectedSessions)
-        => _disc is MacOsDiscService mac ? mac.ReadDiscSessions(devicePath, expectedSessions) : null;
+        => _disc switch
+        {
+            MacOsDiscService mac => mac.ReadDiscSessions(devicePath, expectedSessions),
+            LinuxDiscService linux => linux.ReadDiscSessions(devicePath, expectedSessions),
+            _ => null,   // Windows 盘符模型暂不支持
+        };
 
     private void ApplySessions(IReadOnlyList<DiscSession> sessions)
     {

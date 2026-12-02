@@ -214,6 +214,13 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     }
 
     /// <summary>
+    /// 裸读设备列出全部会话（走 scan-sessions 子进程，与 macOS 同一实现；
+    /// 子进程失败返回 null，由调用方退避）。
+    /// </summary>
+    public IReadOnlyList<DiscSession>? ReadDiscSessions(string devicePath, int expectedSessions)
+        => IsoSessionReader.ReadViaSubprocess(devicePath, expectedSessions);
+
+    /// <summary>
     /// 让光驱能被裸读（dvd+rw-mediainfo / scan-sessions）：内核挂载中的设备会被 O_EXCL 挡住。
     /// 先试 udisksctl（普通用户即可，不动 sudo），再退回按 /proc/mounts 找挂载点 umount。
     /// 返回 true 表示这次真的卸掉了什么（没有挂载时返回 false）。
