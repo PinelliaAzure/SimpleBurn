@@ -79,6 +79,22 @@
   </Style>
 
   <!-- 幽灵按钮（透明，悬停淡蓝） -->
+  <Style Selector="Button.toolbar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Focusable" Value="False" />
+  </Style>
+  <Style Selector="Button.toolbar:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GhostHover}" />
+  </Style>
+  <Style Selector="Button.toolbar:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hairline}" />
+  </Style>
+
   <Style Selector="Button.ghost">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />

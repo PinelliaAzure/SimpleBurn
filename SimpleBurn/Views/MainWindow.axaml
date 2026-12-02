@@ -6,6 +6,7 @@
         x:Class="SimpleBurn.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="简单刻录"
+        Icon="avares://SimpleBurn/Assets/app-icon.png"
         Width="1180" Height="760"
         MinWidth="1020" MinHeight="660"
         WindowStartupLocation="CenterScreen"
@@ -24,7 +25,12 @@
           <TextBlock Text="简单刻录" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
           <TextBlock Classes="caption" Text="三端可读的多会话光盘 · 独立会话 · 按会话导出" VerticalAlignment="Center" />
         </StackPanel>
-        <Button Grid.Column="2" Classes="ghost" Content="⚙ 设置" Click="OnOpenSettingsClick" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="toolbar" Click="OnOpenSettingsClick" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="⚙︎" FontSize="12.5" VerticalAlignment="Center" />
+            <TextBlock Text="设置" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
       </Grid>
 
       <!-- 刻录页 -->

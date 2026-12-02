@@ -141,19 +141,32 @@
       <!-- 关于：整页卡片 -->
       <Border x:Name="AboutPanel" Classes="card" VerticalAlignment="Stretch" IsVisible="False">
         <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Border Width="72" Height="72" CornerRadius="17" Background="{DynamicResource Accent}" HorizontalAlignment="Center">
-            <TextBlock Text="刻" Foreground="White" FontSize="30" FontWeight="Bold"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <Image Source="avares://SimpleBurn/Assets/app-icon.png" Width="76" Height="76" HorizontalAlignment="Center" />
           <StackPanel Spacing="4" HorizontalAlignment="Center">
             <TextBlock Text="简单刻录" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" />
             <TextBlock Text="{Binding VersionText}" Classes="caption" FontSize="11" HorizontalAlignment="Center" />
           </StackPanel>
-          <TextBlock Text="三端可读的多会话光盘 · 独立会话 · 按会话导出"
+          <TextBlock Text="可反复追加的多会话刻录工具"
                      Classes="caption" FontSize="11" HorizontalAlignment="Center" />
           <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" Width="420" />
-          <TextBlock Text="把文件拖进来，点「追加文件」即可；每次写入生成一个新会话，原有文件保留，可随时从任意会话导出。"
-                     Classes="caption" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="400" TextWrapping="Wrap" />
+          <StackPanel Spacing="7" MaxWidth="420">
+            <Grid ColumnDefinitions="Auto,*">
+              <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="追加写入：每次只新增一个会话，原有文件保持不动" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*">
+              <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="全量浏览：列出盘上每个会话的文件，含系统只挂载第一个会话时看不到的部分" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*">
+              <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="按需取出：勾选文件导出，或直接从窗口拖到桌面" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*">
+              <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="免管理员权限，写入由系统框架完成；三端可读（macOS / Windows / Linux）" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
           <Button Classes="secondary" Content="MIT License" FontSize="11.5" Click="OnLicenseClick" Padding="12,4" HorizontalAlignment="Center" />
           <TextBlock Text="© 2026 简单刻录" Classes="caption" FontSize="10" HorizontalAlignment="Center" />
         </StackPanel>

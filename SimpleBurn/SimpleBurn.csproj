@@ -9,7 +9,7 @@
     <AssemblyName>SimpleBurn</AssemblyName>
     <RootNamespace>SimpleBurn</RootNamespace>
     <Title>简单刻录</Title>
-    <Version>2.0.12</Version>
+    <Version>2.0.14</Version>
     <Authors>PinelliaAzure</Authors>
     <Company>SimpleBurn</Company>
     <Product>简单刻录</Product>
@@ -30,5 +30,6 @@
 
   <ItemGroup>
     <None Update="app.manifest" CopyToOutputDirectory="Never" />
+    <AvaloniaResource Include="Assets/app-icon.png" />
   </ItemGroup>
 </Project>
