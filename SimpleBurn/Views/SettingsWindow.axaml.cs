@@ -16,6 +16,16 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+
+        if (OperatingSystem.IsLinux())
+        {
+            string? family = LinuxFontResolver.ResolvePreferredFamily();
+            if (!string.IsNullOrWhiteSpace(family))
+            {
+                FontFamily = new Avalonia.Media.FontFamily(family);
+                AppLogger.Info($"设置页字体 = {family}");
+            }
+        }
     }
 
     private void ShowSection(string name)
@@ -155,7 +165,7 @@ public partial class SettingsWindow : Window
         {
             Text = body,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            FontFamily = new Avalonia.Media.FontFamily("Menlo, Consolas, monospace"),
+            FontFamily = LinuxFontResolver.ResolveMonospaceFamily(),
             FontSize = 11.5
         };
         var scroll = new ScrollViewer { Content = text, Height = 300 };

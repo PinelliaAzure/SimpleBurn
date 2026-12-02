@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using Avalonia.Media;
 
 namespace SimpleBurn.Infrastructure;
 
@@ -40,6 +41,18 @@ public static class LinuxFontResolver
         }
 
         return null;
+    }
+
+    /// <summary>等宽字体（日志/诊断文本）：SIMPLEBURN_MONO_FONT → fontconfig monospace → 通用回退列表。</summary>
+    public static FontFamily ResolveMonospaceFamily()
+    {
+        string? env = Environment.GetEnvironmentVariable("SIMPLEBURN_MONO_FONT");
+        if (!string.IsNullOrWhiteSpace(env)) return new FontFamily(env.Trim());
+
+        string family = QueryFcMatch("monospace");
+        return string.IsNullOrWhiteSpace(family)
+            ? new FontFamily("Menlo, Consolas, monospace")
+            : new FontFamily(family);
     }
 
     private static string QueryFcMatch(string pattern)

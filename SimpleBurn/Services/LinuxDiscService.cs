@@ -102,8 +102,13 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 };
             }
 
-            if (capacity <= 0)
-                capacity = MediaSemantics.NominalCapacityBytes(media);
+            // DVD-R 等一次性介质的固定标称容量比 blockdev 报的值可靠（内核常只报已写区）。
+            long nominal = MediaSemantics.NominalCapacityBytes(media);
+            long used = info is { TrackEndBlock: > 0 } ? (long)info.TrackEndBlock * 2048 : 0;
+            if (nominal > 0) capacity = Math.Max(capacity, nominal);
+            if (capacity <= 0) capacity = nominal;
+            if (used > capacity) used = capacity;
+            AppLogger.Info($"设备 {dev}：blockdev={capacity} 媒体={media} 会话={sessions} 已用={used}");
 
             result.Add(new DiscDevice
             {
@@ -111,6 +116,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 DisplayName = $"{media}（{Path.GetFileName(dev)}）",
                 MediaType = media,
                 CapacityBytes = capacity,
+                UsedBytes = used,
                 Sessions = sessions,
                 State = state,
             });
@@ -122,7 +128,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// dvd+rw-mediainfo 的输出解析结果：介质类型、会话数、是否空白、是否仍可追加。
     /// （macOS 的 drutil status 对应物；麒麟自带 dvd+rw-tools。）
     /// </summary>
-    internal sealed record MediaInfo(string MediaType, int Sessions, bool Blank, bool Appendable);
+    /// <param name="TrackEndBlock">最后一个轨道的结束 LBA（Track Start + Track Size），用于估算已用空间。</param>
+    internal sealed record MediaInfo(string MediaType, int Sessions, bool Blank, bool Appendable, int TrackEndBlock = 0);
 
     internal static MediaInfo? ParseMediaInfo(string? text)
     {
@@ -135,11 +142,27 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
 
         int count = sessions.Success && int.TryParse(sessions.Groups[1].Value, out int n) ? n : 0;
         string kind = status.Success ? status.Groups[1].Value : string.Empty;
+
+        // 已用空间：各轨道 [start, start+size) 的最大结束位置（单位 2KB 块）。
+        int trackEnd = 0;
+        var starts = Regex.Matches(text, @"Track Start Address:\s*(\d+)\*2KB");
+        var sizes = Regex.Matches(text, @"Track Size:\s*(\d+)\*2KB");
+        for (int i = 0; i < Math.Min(starts.Count, sizes.Count); i++)
+        {
+            if (int.TryParse(starts[i].Groups[1].Value, out int st)
+                && int.TryParse(sizes[i].Groups[1].Value, out int sz)
+                && st + sz > trackEnd)
+            {
+                trackEnd = st + sz;
+            }
+        }
+
         return new MediaInfo(
             media.Success ? media.Groups[1].Value.Trim() : string.Empty,
             count,
             count == 0 || kind.Contains("blank", StringComparison.OrdinalIgnoreCase),
-            kind.Contains("appendable", StringComparison.OrdinalIgnoreCase));
+            kind.Contains("appendable", StringComparison.OrdinalIgnoreCase),
+            trackEnd);
     }
 
     private static MediaInfo? QueryMediaInfo(string device)

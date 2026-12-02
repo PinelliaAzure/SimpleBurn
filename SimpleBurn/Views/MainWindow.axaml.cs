@@ -351,20 +351,34 @@ public partial class MainWindow : Window
             if (!File.Exists(path))
                 AppLogger.Info("打开日志：文件尚不存在，已重新创建。");
             Vm.Log("打开日志文件");
-            Process.Start(new ProcessStartInfo("/usr/bin/open", $"\"{path}\"") { UseShellExecute = false });
+            OpenWithSystemViewer(path);
         }
         catch (Exception ex)
         {
             Vm.Log($"打开日志失败：{ex.Message}");
-            try
-            {
-                Process.Start(new ProcessStartInfo("/usr/bin/open", "-a TextEdit \"" + AppLogger.CurrentLogPath + "\"") { UseShellExecute = false });
-            }
-            catch
-            {
-                // 忽略第二次失败
-            }
         }
+    }
+
+    /// <summary>用系统默认程序打开文件：macOS 用 open，Linux 用 xdg-open，其余交给 shell 关联。</summary>
+    private static void OpenWithSystemViewer(string path)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            Process.Start(new ProcessStartInfo("/usr/bin/open", $"\"{path}\"") { UseShellExecute = false });
+            return;
+        }
+        if (OperatingSystem.IsLinux())
+        {
+            var psi = new ProcessStartInfo("xdg-open")
+            {
+                UseShellExecute = false,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add(path);
+            Process.Start(psi);
+            return;
+        }
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
     private async void OnExportRecentClick(object? sender, RoutedEventArgs e)
@@ -592,7 +606,7 @@ public partial class MainWindow : Window
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            FontFamily = new Avalonia.Media.FontFamily("Menlo, Consolas, monospace"),
+            FontFamily = LinuxFontResolver.ResolveMonospaceFamily(),
             FontSize = 11.5,
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch
         };
