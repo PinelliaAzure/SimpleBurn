@@ -432,7 +432,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
     /// 因此先 diskutil unmount、导完再 mount 回挂。
     /// </summary>
     public int ExportSession(DiscSession session, string blockDevicePath, string targetDir,
-        IReadOnlyCollection<string>? only = null, Action<string>? log = null)
+        IReadOnlyCollection<string>? only = null, Action<string>? log = null, Action<long>? onBytes = null)
     {
         string block = Path.GetFileName(blockDevicePath);
         string raw = Path.Combine("/dev", "r" + block);
@@ -441,7 +441,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         {
             RunList(DiskUtil, $"unmount {block}");
             for (int i = 0; i < 15 && !File.Exists(raw); i++) Thread.Sleep(200);
-            written = IsoSessionReader.ExportVolume(raw, session.StartLba, targetDir, only, log);
+            written = IsoSessionReader.ExportVolume(raw, session.StartLba, targetDir, only, log, onBytes);
         }
         finally
         {

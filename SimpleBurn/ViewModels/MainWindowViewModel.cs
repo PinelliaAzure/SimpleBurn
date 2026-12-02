@@ -23,6 +23,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private readonly IWriteExecutor _executor;
     private readonly Action<Action> _marshal;
     private CancellationTokenSource? _writeCts;
+    private CancellationTokenSource? _exportCts;
+    private string _discSignature = string.Empty;
+    private int _lastExportPercent = -1;
 
     /// <summary>0 = 空闲，1 = 正在后台探测光驱（防止定时刷新叠加）。</summary>
     private int _refreshing;
@@ -516,16 +519,30 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             for (int i = 0; i < session.Files.Count; i++)
             {
                 long size = i < session.FileSizes.Count ? session.FileSizes[i] : 0;
-                view.Files.Add(new SessionFileItem { Path = session.Files[i], SizeBytes = size });
+                var item = new SessionFileItem { Path = session.Files[i], SizeBytes = size };
+                item.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(SessionFileItem.IsSelected))
+                        Raise(nameof(HasSelectedFiles));
+                };
+                view.Files.Add(item);
             }
             AllSessions.Add(view);
         }
         Raise(nameof(HasSessions));
         Raise(nameof(SessionsSummaryText));
+        Raise(nameof(HasSelectedFiles));
+        Raise(nameof(HasPendingFiles));
+        Raise(nameof(NoPendingFiles));
     }
 
     public string SessionsSummaryText =>
         $"{Sessions.Count} 个会话 · {Sessions.Sum(x => x.Files.Count)} 个文件";
+
+    public bool HasPendingFiles => Files.Count > 0;
+    public bool NoPendingFiles => Files.Count == 0;
+
+    public bool HasSelectedFiles => AllSessions.Any(v => v.Files.Any(f => f.IsSelected));
 
 
     /// <summary>导出某个历史会话：勾选了文件就只导勾选的，否则整会话导出。</summary>
@@ -631,6 +648,129 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             Log($"拖拽导出失败：{ex.Message}");
         }
         return result;
+    }
+
+    /// <summary>导出整个会话（所有文件，落到 targetDir 根下）。</summary>
+    public async Task ExportWholeSessionAsync(SessionView view, string targetDir, CancellationToken ct = default)
+    {
+        if (view.Files.Count == 0) { Log($"会话 {view.Index} 里没有可导出的文件。"); return; }
+        Log($"开始导出会话 {view.Index}（{view.Files.Count} 个文件）→ {targetDir}");
+        await ExportPairsAsync(targetDir, new[] { (view.Session, (List<string>?)null) }, false, ct);
+    }
+
+    /// <summary>导出所有会话里勾选的文件；跨会话同名文件按会话分目录，避免互相覆盖。</summary>
+    public async Task ExportSelectedFilesAsync(string targetDir, CancellationToken ct = default)
+    {
+        var groups = AllSessions
+            .SelectMany(v => v.Files.Where(f => f.IsSelected).Select(f => (View: v, f.Path)))
+            .GroupBy(x => x.View.Session)
+            .Select(g => (Session: g.Key, Only: (List<string>?)g.Select(x => x.Path).ToList()))
+            .ToList();
+        if (groups.Count == 0) { Log("没有勾选任何文件。"); return; }
+        Log($"开始导出所选 {groups.Sum(g => g.Only!.Count)} 个文件 → {targetDir}");
+        await ExportPairsAsync(targetDir, groups, true, ct);
+    }
+
+    private async Task ExportPairsAsync(string targetDir,
+        IReadOnlyList<(DiscSession Session, List<string>? Only)> pairs, bool perSessionFolder, CancellationToken ct)
+    {
+        var device = SelectedDevice;
+        if (device is null || pairs.Count == 0) return;
+
+        long totalBytes = 0;
+        foreach (var (session, only) in pairs) totalBytes += SessionBytes(session, only);
+
+        long doneBytes = 0;
+        _lastExportPercent = -1;
+        _exportCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = _exportCts.Token;
+        IsBusy = true;
+        ProgressPercent = 0;
+        StageWord = "导出";
+        ProgressStage = "导出中";
+        ProgressDetail = "准备导出…";
+        try
+        {
+            var service = _disc;
+            int files = 0;
+            foreach (var (session, only) in pairs)
+            {
+                token.ThrowIfCancellationRequested();
+                string dir = perSessionFolder ? Path.Combine(targetDir, $"会话 {session.Index}") : targetDir;
+                Directory.CreateDirectory(dir);
+                var sessionCopy = session;
+                files += await Task.Run(() =>
+                {
+                    Action<long> onBytes = b =>
+                    {
+                        long done = Interlocked.Add(ref doneBytes, b);
+                        ReportExportProgress(done, totalBytes, sessionCopy.Index);
+                    };
+                    return service is MacOsDiscService mac
+                        ? mac.ExportSession(sessionCopy, device.DevicePath, dir, only, null, onBytes)
+                        : IsoSessionReader.ExportVolume(device.DevicePath, sessionCopy.StartLba, dir, only, null, onBytes);
+                }, token).ConfigureAwait(true);
+            }
+            Log($"导出完成：共 {files} 个文件 → {targetDir}");
+        }
+        catch (OperationCanceledException)
+        {
+            Log("导出已取消。");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"导出失败：{ex.Message}");
+            Log($"导出失败：{ex.Message}");
+        }
+        finally
+        {
+            _exportCts?.Dispose();
+            _exportCts = null;
+            IsBusy = false;
+            ProgressPercent = 0;
+            Raise(nameof(CanWrite));
+        }
+    }
+
+    private static long SessionBytes(DiscSession session, IReadOnlyCollection<string>? only)
+    {
+        if (only is null || only.Count == 0) return session.FileSizes.Sum();
+        long sum = 0;
+        for (int i = 0; i < session.Files.Count; i++)
+        {
+            if (!only.Contains(session.Files[i])) continue;
+            sum += i < session.FileSizes.Count ? session.FileSizes[i] : 0;
+        }
+        return sum;
+    }
+
+    private void ReportExportProgress(long done, long total, int sessionIndex)
+    {
+        int pct = total <= 0 ? 0 : (int)Math.Min(100, done * 100 / total);
+        if (pct == _lastExportPercent) return;
+        _lastExportPercent = pct;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            ProgressPercent = pct;
+            ProgressStage = "导出中";
+            ProgressDetail = $"会话 {sessionIndex} · {pct}%";
+        });
+    }
+
+    private void TrackDiscSignature(DiscDevice? device)
+    {
+        string sig = device is null ? "" : $"{device.DevicePath}|{device.MediaType}|{device.Sessions}|{device.State}";
+        if (sig == _discSignature) return;
+        bool hadDisc = _discSignature.Length > 0;
+        _discSignature = sig;
+        if (hadDisc || device is not null) ClearDisplayedLog();
+    }
+
+    private void ClearDisplayedLog()
+    {
+        LogText = string.Empty;
+        Raise(nameof(LogText));
+        Raise(nameof(HasLog));
     }
 
     /// <summary>导出会话里勾选的若干文件（only 为相对路径集合）。</summary>
@@ -814,6 +954,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             foreach (var d in devices) Devices.Add(d);
         }
 
+        TrackDiscSignature(null);
+
         if (Devices.Count == 0)
         {
             SelectedDevice = null;
@@ -831,6 +973,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         // 关键：只有设备（路径/状态/会话数）真的变化时才走 setter。
         // setter 会触发 LoadSessionsAsync（macOS 上要卸载/回挂光盘），
         // 定时刷新每 4 秒重建对象，若不拦截会反复弹挂载，访达图标不停闪。
+        TrackDiscSignature(pick);
+
         if (DeviceKey(pick) != DeviceKey(SelectedDevice))
         {
             SelectedDevice = pick;
@@ -1077,7 +1221,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     }
 
-    public void CancelWrite() => _writeCts?.Cancel();
+    public void CancelWrite()
+    {
+        _writeCts?.Cancel();
+        _exportCts?.Cancel();
+    }
 
     public void Log(string message)
     {

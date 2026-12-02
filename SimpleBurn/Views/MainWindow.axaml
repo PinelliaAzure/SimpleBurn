@@ -153,9 +153,10 @@
                         Content="清空" Click="OnClearPendingClick" />
               </Grid>
 
-              <!-- 导入框 -->
+              <!-- 导入框：没有文件时是大框；已有文件时收成一条窄条 -->
               <Border x:Name="ImportZone" Background="{DynamicResource DropZoneBg}" CornerRadius="10"
-                      Height="96" Cursor="Hand" PointerPressed="OnImportZonePressed">
+                      Height="96" Cursor="Hand" PointerPressed="OnImportZonePressed"
+                      IsVisible="{Binding NoPendingFiles, Mode=OneWay}">
                 <Panel>
                   <Rectangle Stroke="{DynamicResource Accent}" StrokeThickness="1.4" StrokeDashArray="3,3"
                              RadiusX="10" RadiusY="10" Opacity="0.45" IsHitTestVisible="False" />
@@ -172,6 +173,17 @@
                     </TextBlock>
                   </StackPanel>
                 </Panel>
+              </Border>
+
+              <!-- 已有文件时：收成一条窄的继续导入条 -->
+              <Border Height="38" CornerRadius="10" Background="{DynamicResource DropZoneBg}"
+                      Cursor="Hand" PointerPressed="OnImportZonePressed"
+                      IsVisible="{Binding HasPendingFiles, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <TextBlock Text="＋" FontSize="13" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                  <TextBlock Text="继续导入，或把文件拖到这里" FontSize="11.5"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                </StackPanel>
               </Border>
 
               <!-- 待写入文件（列表） -->
@@ -207,8 +219,8 @@
                 <TextBlock Grid.Column="1" Classes="caption" Text="{Binding SessionsSummaryText}"
                            Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <Button Grid.Column="2" Classes="ghost" Padding="6,2" FontSize="11"
-                        Content="全选最近会话" Click="OnSelectAllRecentSessionClick"
-                        IsEnabled="{Binding HasSessions, Mode=OneWay}" />
+                        Content="导出所选文件" Click="OnExportSelectedFilesClick"
+                        IsEnabled="{Binding HasSelectedFiles, Mode=OneWay}" />
               </Grid>
 
               <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -235,8 +247,14 @@
                                   <Run Text="{Binding SizeText}" />
                                 </TextBlock>
                               </StackPanel>
-                              <Button Grid.Column="3" Classes="ghost" Padding="8,3" FontSize="10.5"
-                                      Content="导出本会话" Tag="{Binding}" Click="OnExportEarlierSessionClick" />
+                              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                                <Button Classes="ghost" Padding="6,3" FontSize="10.5"
+                                        Content="全选" Tag="{Binding}" Click="OnSelectSessionClick" />
+                                <Button Classes="ghost" Padding="6,3" FontSize="10.5"
+                                        Content="清空" Tag="{Binding}" Click="OnClearSessionClick" />
+                                <Button Classes="ghost" Padding="6,3" FontSize="10.5"
+                                        Content="导出本会话" Tag="{Binding}" Click="OnExportEarlierSessionClick" />
+                              </StackPanel>
                             </Grid>
                           </Border>
                           <Border Background="{DynamicResource CardBg}" CornerRadius="8" Margin="8,0,8,7"

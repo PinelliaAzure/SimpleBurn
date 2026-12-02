@@ -58,7 +58,7 @@ public sealed class SessionFileItem : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    private bool _isSelected = true;
+    private bool _isSelected;
     public bool IsSelected
     {
         get => _isSelected;

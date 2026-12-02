@@ -130,9 +130,21 @@ public partial class MainWindow : Window
         if (file is not null) Vm.RemoveFile(file);
     }
 
-    private void OnSelectAllRecentSessionClick(object? sender, RoutedEventArgs e)
+    private void OnSelectSessionClick(object? sender, RoutedEventArgs e)
     {
-        if (Vm.AllSessions.FirstOrDefault() is { } recent) recent.SelectAll(true);
+        if (sender is Button { Tag: SessionView view }) view.SelectAll(true);
+    }
+
+    private void OnClearSessionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SessionView view }) view.SelectAll(false);
+    }
+
+    private async void OnExportSelectedFilesClick(object? sender, RoutedEventArgs e)
+    {
+        var picked = MacOpenPanel.PickFolder("导出所有会话中选中的文件到文件夹", "导出");
+        if (picked.Count == 0) return;
+        await Vm.ExportSelectedFilesAsync(picked[0]);
     }
 
     private void OnSessionHeaderPressed(object? sender, PointerPressedEventArgs e)
@@ -145,7 +157,7 @@ public partial class MainWindow : Window
         if (sender is not Button { Tag: SessionView view }) return;
         var picked = MacOpenPanel.PickFolder($"导出会话 {view.Index}（{view.VolumeLabel}）到文件夹", "导出");
         if (picked.Count == 0) return;
-        await Vm.ExportEarlierAsync(view, picked[0]);
+        await Vm.ExportWholeSessionAsync(view, picked[0]);
     }
 
     private void OnNavBurnClick(object? sender, RoutedEventArgs e) => Vm.IsSettingsPage = false;

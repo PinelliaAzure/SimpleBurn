@@ -109,17 +109,17 @@ public static class IsoSessionReader
 
     /// <summary>把一个会话的完整文件树导出到 targetDir（还原目录结构），返回写入文件数。</summary>
     public static int ExportVolume(string rawDevice, int sessionStart, string targetDir,
-        IReadOnlyCollection<string>? only = null, Action<string>? log = null)
+        IReadOnlyCollection<string>? only = null, Action<string>? log = null, Action<long>? onBytes = null)
     {
         using var stream = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
             256 * 1024, FileOptions.None);
         var volume = ReadVolume(stream, sessionStart)
                      ?? throw new InvalidOperationException("无法识别这个会话的卷结构（可能是空白或已损坏）。");
-        return ExportWalk(stream, sessionStart, volume, targetDir, only, log);
+        return ExportWalk(stream, sessionStart, volume, targetDir, only, log, onBytes);
     }
 
     private static int ExportWalk(FileStream stream, int sessionStart, VolumeInfo volume, string targetDir,
-        IReadOnlyCollection<string>? only, Action<string>? log)
+        IReadOnlyCollection<string>? only, Action<string>? log, Action<long>? onBytes)
     {
         // 独立会话镜像内 LBA 相对会话起点；合并会话镜像内为绝对 LBA（见 WalkDirectory 注释）。
         int baseOffset = volume.RootLba < sessionStart ? sessionStart : 0;
@@ -156,13 +156,13 @@ public static class IsoSessionReader
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     try
                     {
-                        CopyFileRange(stream, record.Lba + baseOffset, record.Size, target);
+                        CopyFileRange(stream, record.Lba + baseOffset, record.Size, target, onBytes);
                         written++;
                         log?.Invoke(childRel);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        log?.Invoke($"{childRel}（读取失败，跳过：{ex.Message}）");
+                        log?.Invoke($"{childRel}（lba={record.Lba + baseOffset} size={record.Size} 读取失败，跳过：{ex.Message}）");
                     }
                 }
             }
@@ -170,12 +170,16 @@ public static class IsoSessionReader
         return written;
     }
 
-    private static void CopyFileRange(FileStream src, int startLba, long size, string dest)
+    private static void CopyFileRange(FileStream src, int startLba, long size, string dest, Action<long>? onBytes = null)
     {
         src.Seek((long)startLba * SectorSize, SeekOrigin.Begin);
         using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
         byte[] buffer = new byte[1 << 20];
-        long remaining = size;
+        // 裸设备要求按扇区对齐读写：请求长度向上取整到 2048，写入时再裁掉尾部多余字节，
+        // 否则 FileStream 的最后一次不满扇区读取会得到 EINVAL。
+        long padded = (size + SectorSize - 1) / SectorSize * SectorSize;
+        long remaining = padded;
+        long left = size;
         while (remaining > 0)
         {
             int want = (int)Math.Min(buffer.Length, remaining);
@@ -191,8 +195,11 @@ public static class IsoSessionReader
                 break;
             }
             if (read <= 0) break;
-            dst.Write(buffer, 0, read);
+            int toWrite = (int)Math.Min(read, left);
+            dst.Write(buffer, 0, toWrite);
+            left -= toWrite;
             remaining -= read;
+            if (toWrite > 0) onBytes?.Invoke(toWrite);
         }
     }
 
