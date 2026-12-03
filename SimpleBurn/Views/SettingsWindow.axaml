@@ -41,12 +41,17 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:ThemeOption">
-                <Button Classes="theme" Tag="{Binding Index}" Click="OnThemeClick" Margin="0,0,8,8">
-                  <StackPanel Spacing="6">
-                    <Border Height="40" CornerRadius="7" ClipToBounds="True" Background="{Binding Preview}" />
-                    <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="Medium" />
-                    <TextBlock Text="{Binding Desc}" Classes="caption" FontSize="9" />
-                  </StackPanel>
+                <Button Classes="theme" Tag="{Binding Index}" Click="OnThemeClick"
+                        Margin="0,0,8,8" Width="126" Height="104"
+                        Padding="10" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top">
+                  <Grid RowDefinitions="40,Auto,*">
+                    <Border Grid.Row="0" Height="40" CornerRadius="7" ClipToBounds="True" Background="{Binding Preview}" />
+                    <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="11.5" FontWeight="Medium"
+                               Margin="0,7,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="2" Text="{Binding Desc}" Classes="caption" FontSize="9"
+                               Margin="0,2,0,0" TextWrapping="Wrap" MaxLines="2"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Top" />
+                  </Grid>
                 </Button>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
