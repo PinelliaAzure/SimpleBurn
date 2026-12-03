@@ -775,8 +775,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         {
             // 裸设备读不到时，改用内核 ISO9660 驱动按 sbsector 挂载新会话再比对：
             // 驱动内部有重试，比直接 open(/dev/sr0) 稳得多。
-            AppLogger.Info($"校验提示：裸设备暂不可读（{ex.Message}），改用挂载方式校验。");
-            if (VerifyViaMountAsync(device, sessionStart, expected, progress, sw, total, ct)
+            AppLogger.Info($"校验提示：裸设备暂不可读（{ex.Message}），改用 xorriso 抽取校验。");
+            if (VerifyViaXorrisoAsync(device, sessionStart, expected, progress, sw, total, ct)
                 .GetAwaiter().GetResult())
                 return;
 
@@ -801,78 +801,84 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// 挂载新会话（sbsector=会话起点）后逐文件比对 SHA-256。
     /// 用于裸设备直接读取失败（EIO/ENOMEDIUM）时；返回 false 表示无法完成校验。
     /// </summary>
-    private async Task<bool> VerifyViaMountAsync(string device, int sessionStart,
+    /// <summary>
+    /// 写入后校验的兜底方案：不用内核块设备（growisofs 刚关会话时，/dev/sr0 在盘尾
+    /// 会直接返回 0 字节，见真机日志 `dd … skip=563232 → 0 bytes copied`），改用 xorriso
+    /// 通过 SCSI 直读按 sbsector 抽出新会话，再逐文件比对 SHA-256。
+    /// </summary>
+    private async Task<bool> VerifyViaXorrisoAsync(string device, int sessionStart,
         Dictionary<string, string> expected, IProgress<WriteProgress> progress,
         Stopwatch sw, long total, CancellationToken ct)
     {
-        string mnt = Path.Combine("/mnt", "simpleburn_verify_" + Guid.NewGuid().ToString("N")[..8]);
-        var mount = ResolveTool("mount", "/bin/mount", "/usr/bin/mount");
-        var umount = ResolveTool("umount", "/bin/umount", "/usr/bin/umount");
+        string xorriso = ResolveTool("xorriso", "/usr/bin/xorriso", "/bin/xorriso");
+        string tmp = Path.Combine(Path.GetTempPath(), "simpleburn_verify_xorriso_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
             TryUnmountDevice(device);
-            Directory.CreateDirectory(mnt);
-            var (code, output) = await RunAsync(mount,
-                new[] { "-t", "iso9660", "-o", $"ro,sbsector={sessionStart}", device, mnt }, ct,
-                ignoreFailure: true)
-                .ConfigureAwait(false);
+            Directory.CreateDirectory(tmp);
+
+            int code = -1;
+            string output = string.Empty;
+            // sbsector 必须是会话起点本身；提示点偶尔差几个扇区，按 16 的倍数近距离试几次。
+            foreach (int candidate in new[] { sessionStart, sessionStart - 16, sessionStart + 16, sessionStart - 32, sessionStart - 48 })
+            {
+                if (candidate < 0) continue;
+                (code, output) = await RunAsync(xorriso,
+                    new[] { "-indev", device, "-load", "sbsector", candidate.ToString(),
+                        "-osirrox", "on", "-extract", "/", tmp }, ct, ignoreFailure: true)
+                    .ConfigureAwait(false);
+                if (code == 0) break;
+                try { Directory.Delete(tmp, true); Directory.CreateDirectory(tmp); } catch { /* ignore */ }
+            }
+
             if (code != 0)
             {
-                AppLogger.Info($"校验提示：挂载新会话失败（{Head(output)}）。");
+                AppLogger.Info($"校验提示：xorriso 抽取失败（{Head(output)}）。");
                 return false;
             }
 
-            try
+            progress.Report(Stage(96, "校验", $"xorriso 抽取后比对 {expected.Count} 个文件", 0, total, sw));
+            int matched = 0, mismatched = 0, missing = 0;
+            foreach (var (rel, hash) in expected)
             {
-                progress.Report(Stage(96, "校验", $"挂载后比对 {expected.Count} 个文件", 0, total, sw));
-                int matched = 0, mismatched = 0, missing = 0;
-                foreach (var (rel, hash) in expected)
+                ct.ThrowIfCancellationRequested();
+                string path = Path.Combine(tmp, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(path))
                 {
-                    ct.ThrowIfCancellationRequested();
-                    string path = Path.Combine(mnt, rel.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(path))
-                    {
-                        missing++;
-                        AppLogger.Info($"校验失败：缺少文件 {rel}");
-                        continue;
-                    }
-                    using var stream = File.OpenRead(path);
-                    using var sha = System.Security.Cryptography.SHA256.Create();
-                    string actual = Convert.ToHexString(sha.ComputeHash(stream));
-                    if (string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase)) matched++;
-                    else
-                    {
-                        mismatched++;
-                        AppLogger.Info($"校验失败：内容不一致 {rel}");
-                    }
+                    missing++;
+                    AppLogger.Info($"校验失败：缺少文件 {rel}");
+                    continue;
                 }
-
-                if (mismatched == 0 && missing == 0)
+                using var stream = File.OpenRead(path);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                string actual = Convert.ToHexString(sha.ComputeHash(stream));
+                if (string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase)) matched++;
+                else
                 {
-                    AppLogger.Info($"校验通过（挂载方式）：{matched} 个文件 SHA-256 一致。");
-                    progress.Report(Stage(99, "校验", $"{matched} 个文件 SHA-256 一致", total, total, sw));
-                    return true;
+                    mismatched++;
+                    AppLogger.Info($"校验失败：内容不一致 {rel}");
                 }
-
-                throw new InvalidOperationException(
-                    $"写入后校验失败（一致 {matched}，不一致 {mismatched}，缺失 {missing}）："
-                    + "挂载后比对未通过，数据可能与源不一致，请重新导出核对或换盘。");
             }
-            finally
+
+            if (mismatched == 0 && missing == 0)
             {
-                await RunAsync(umount, new[] { mnt }, CancellationToken.None, ignoreFailure: true)
-                    .ConfigureAwait(false);
+                AppLogger.Info($"校验通过（xorriso 抽取）：{matched} 个文件 SHA-256 一致。");
+                progress.Report(Stage(99, "校验", $"{matched} 个文件 SHA-256 一致", total, total, sw));
+                return true;
             }
+
+            throw new InvalidOperationException(
+                $"写入后校验失败（一致 {matched}，不一致 {mismatched}，缺失 {missing}）："
+                + "抽取后比对未通过，数据可能与源不一致，请重新导出核对或换盘。");
         }
-        catch (InvalidOperationException) { throw; }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not InvalidOperationException)
         {
-            AppLogger.Info($"校验提示：挂载校验失败（{ex.Message}）。");
+            AppLogger.Info($"校验提示：xorriso 校验异常（{ex.Message}）。");
             return false;
         }
         finally
         {
-            TryDeleteDirectory(mnt);
+            try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { /* ignore */ }
         }
     }
 
