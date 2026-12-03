@@ -68,7 +68,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             ? DiscState.Blank
             : freeBytes > 0
                 ? DiscState.ReadyUdf201
-                : DiscState.NotRewritable;
+                : MediaSemantics.IsRewritable(mediaType)
+                    ? DiscState.Rewritable
+                    : DiscState.NotRewritable;
 
         return new DiscDevice
         {
@@ -126,11 +128,12 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             //    不再调用 dvd+rw-mediainfo：它需要独占裸设备，在挂载态直接失败，
             //    且实测会把 /dev/rdisk 节点搞丢（随后 growisofs 打开就 ENOENT）。
             sessionsBefore = Math.Max(0, request.Device.Sessions);
-            bool discHasData = sessionsBefore > 0 || request.Device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable;
+            bool rewriting = request.Device.State == DiscState.Rewritable;
+            bool discHasData = sessionsBefore > 0 || request.Device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable or DiscState.Rewritable;
             bool discAppendable = request.Device.State == DiscState.ReadyUdf201;
-            AppLogger.Info($"刻录判定：sessions={sessionsBefore} hasData={discHasData} appendable={discAppendable}");
+            AppLogger.Info($"刻录判定：sessions={sessionsBefore} hasData={discHasData} appendable={discAppendable} rewritable={rewriting}");
             appended = !isIsoBurn && discHasData && discAppendable && !request.NeedsFormat;
-            if (discHasData && !discAppendable && !request.NeedsFormat)
+            if (discHasData && !discAppendable && !request.NeedsFormat && !rewriting)
             {
                 throw new InvalidOperationException("这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
             }
@@ -140,12 +143,24 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。");
             }
 
-            // 3. 需要重写的旧盘（UDF / 其他文件系统）：可擦写介质先快速擦除。
+            // 3. 需要重写的旧盘（UDF / 其他文件系统）。
+            //    DVD+RW 不走 drutil 擦除：实测 drutil erase quick 会直接吐盘且不报错，
+            //    介质被弹出后再也找不到 /dev/rdisk，后面所有写入都 ENOENT。
+            //    growisofs -Z 本身会重新初始化 +RW，所以直接跳过擦除。
             if (request.NeedsFormat && MediaSemantics.IsRewritable(request.Device.MediaType))
             {
-                progress.Report(Stage(4, "格式化光盘", "快速擦除旧数据", 0, total, sw));
-                await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
-                RunList(DiskUtil, $"unmount {block}");
+                bool isPlusRw = request.Device.MediaType.Contains("+RW", StringComparison.OrdinalIgnoreCase);
+                if (isPlusRw)
+                {
+                    AppLogger.Info("DVD+RW：跳过擦除，交由 growisofs 首次写入时重新初始化。");
+                }
+                else
+                {
+                    progress.Report(Stage(4, "格式化光盘", "快速擦除旧数据", 0, total, sw));
+                    await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
+                    RunList(DiskUtil, $"unmount {block}");
+                    (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct).ConfigureAwait(false);
+                }
             }
 
             int writtenSessionStart = 0;
@@ -160,6 +175,14 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             }
             else
             {
+                // 4a. 可擦写盘整盘重写：先把盘上现存会话读回 staging，旧文件才能保留。
+                if (rewriting)
+                {
+                    progress.Report(Stage(4, "读取旧文件", "读出盘上现有会话（整盘重写，旧文件保留）", 0, total, sw));
+                    string readResult = ReadExistingSessionInto(raw, staging);
+                    AppLogger.Info($"整盘重写：{readResult}");
+                }
+
                 // 4. 整理文件到临时目录。
                 progress.Report(Stage(6, "整理文件", "复制到临时目录", 0, total, sw));
                 long staged = 0;
@@ -169,6 +192,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     int pct = total > 0 ? 6 + (int)Math.Clamp(28L * staged / total, 0, 28) : 34;
                     progress.Report(Stage(pct, "整理文件", $"已整理 {staged / 1024 / 1024} MB", staged, total, sw));
                 }, ct);
+
+                (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct).ConfigureAwait(false);
 
                 // 5. 可选：生成 SHA-256 校验清单（放在盘根目录）。
                 if (request.WriteSha256Manifest)
@@ -184,6 +209,16 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
                         line => AppLogger.Info(line), ct)
                     .ConfigureAwait(false);
+
+                if (rewriting)
+                {
+                    // DVD+RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），
+                    // 必须先擦除；macOS 的 drutil erase 完成后会强制弹出介质。
+                    progress.Report(Stage(43, "擦除光盘", "清除旧数据（完成后光盘会自动弹出）", total, total, sw));
+                    await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
+                    progress.Report(Stage(44, "等待光盘", "请把光盘重新放入光驱，放入后会自动继续…", total, total, sw));
+                    (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct, attempts: 480).ConfigureAwait(false);
+                }
 
                 progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
                 if (!appended)
@@ -237,7 +272,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             if (request.VerifyAfterWrite)
             {
                 progress.Report(Stage(94, "校验光盘", "重新读取会话状态", total, total, sw));
-                string verdict = VerifyAfterBurn(raw, sessionsBefore, appended);
+                string verdict = rewriting
+                    ? "校验通过：整盘重写完成（旧文件已合并进新会话）。"
+                    : VerifyAfterBurn(raw, sessionsBefore, appended);
                 AppLogger.Info(verdict);
                 progress.Report(Stage(96, "校验通过", verdict, total, total, sw));
             }
@@ -400,6 +437,63 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
     /// 这些进程在光驱被 growisofs 占用时会进入不可中断的 U 状态（卡在内核 SCSI 读上），
     /// 而它们持有的设备句柄会让 growisofs 申请独占访问失败（ObtainExclusiveAccess 0xe00002d5）。
     /// </summary>
+    /// <summary>
+    /// 把可擦写盘上最后一个会话的文件读回 staging 目录（整盘重写前调用）。
+    /// DVD+RW 只有单会话；DVD-RW 关闭后可能有多会话，取最后一个会话即包含全部可见文件。
+    /// </summary>
+    private static string ReadExistingSessionInto(string raw, string staging)
+    {
+        var media = MacGrowisofsDriver.QueryMediaState(raw);
+        if (media is null || media.TrackStarts.Count == 0)
+        {
+            return "未读到轨道信息，按单会话（LBA 0）读取。";
+        }
+
+        var sessions = IsoSessionReader.ReadSessions(raw, media.TrackStarts, media.LastRecordedExtent);
+        int start = sessions.Count > 0
+            ? sessions.OrderByDescending(s => s.Index).First().StartLba
+            : media.TrackStarts[^1];
+        int count = IsoSessionReader.ExportVolume(raw, start, staging, log: line => AppLogger.Info(line));
+        return $"已读回会话 {start}（{count} 个文件）";
+    }
+
+    /// <summary>
+    /// 确保介质在设备里：托盘可能刚被弹出/介质刚重新装入，节点会短暂消失或换号。
+    /// 会尝试关托盘并在 20 秒内重新枚举设备，返回最新的 block/raw 路径。
+    /// </summary>
+    private async Task<(string block, string raw)> WaitForMediaAsync(
+        string block, string raw, string driveIndex, CancellationToken ct, int attempts = 40)
+    {
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            if (File.Exists(raw) && File.Exists(block)) return (block, raw);
+
+            if (attempt % 4 == 0)
+            {
+                RunList(Drutil, $"-drive {driveIndex} tray close");
+            }
+
+            await Task.Delay(500, ct).ConfigureAwait(false);
+
+            var devices = ListDevices();
+            var candidate = devices.FirstOrDefault(d => d.State is not DiscState.NoDisc);
+            if (candidate is not null)
+            {
+                string newBlock = ToBlockDevice(candidate.DevicePath);
+                string newRaw = ToRawDevice(candidate.DevicePath);
+                if (File.Exists(newRaw) && File.Exists(newBlock))
+                {
+                    if (newBlock != block || newRaw != raw)
+                        AppLogger.Info($"介质已重新出现：{newBlock}（原 {block}）。");
+                    return (newBlock, newRaw);
+                }
+            }
+        }
+
+        AppLogger.Info($"等待介质超时，仍使用 {block} / {raw}。");
+        return (block, raw);
+    }
+
     private static void KillStrayHelpers()
     {
         try

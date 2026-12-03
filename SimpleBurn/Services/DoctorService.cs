@@ -127,9 +127,69 @@ public static class DoctorService
     private static void CollectWindows(StringBuilder sb)
     {
         sb.AppendLine("== 刻录组件 ==");
-        sb.AppendLine("Windows 使用系统 IMAPI，无需额外组件。");
-        sb.AppendLine("若写入失败，请检查：光盘是否被资源管理器占用、光驱是否支持该介质。");
+        bool imapi = SimpleBurn.Services.WindowsImapi.IsAvailable();
+        sb.AppendLine($"IMAPI2 / IMAPI2FS（Windows 内置）：{(imapi ? "可用" : "不可用——一次性介质（DVD-R 等）将无法写入，请检查系统是否被精简")}");
+        sb.AppendLine($"format.com：{(File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "format.com")) ? "可用（可擦写盘格式化）" : "未找到")}");
+        sb.AppendLine($"管理员权限：{(SimpleBurn.Native.PlatformHelper.IsElevated ? "是" : "否——写入与读盘都需要，请以管理员身份运行")}");
+        sb.AppendLine();
+        if (!imapi) return;
+
+        sb.AppendLine("== IMAPI 光驱 ==");
+        try
+        {
+            var recorders = SimpleBurn.Services.WindowsImapi.EnumerateRecorders();
+            if (recorders.Count == 0) sb.AppendLine("（IMAPI 未发现刻录机）");
+            foreach (var r in recorders)
+            {
+                sb.AppendLine($"-- {r.Name} --");
+                sb.AppendLine($"  盘符：{(r.VolumePaths.Length > 0 ? string.Join(" ", r.VolumePaths) : "（无）")}");
+                sb.AppendLine($"  设备ID：{r.UniqueId}");
+            }
+        }
+        catch (Exception ex) { sb.AppendLine($"枚举失败：{ex.Message}"); }
+        sb.AppendLine();
+
+        sb.AppendLine("== 应用视角的设备状态 ==");
+        try
+        {
+            var devices = new SimpleBurn.Services.WindowsDiscService().ListDevices();
+            if (devices.Count == 0) sb.AppendLine("（未发现光驱）");
+            foreach (var d in devices)
+            {
+                sb.AppendLine($"-- {d.DisplayName} --");
+                sb.AppendLine($"  状态：{d.State}；容量：{FormatBytesSafe(d.CapacityBytes)}；已用：{FormatBytesSafe(d.UsedBytes)}；会话数：{d.Sessions}");
+                if (!string.IsNullOrEmpty(d.VolumeLabel)) sb.AppendLine($"  卷标：{d.VolumeLabel}");
+            }
+        }
+        catch (Exception ex) { sb.AppendLine($"设备探测失败：{ex.Message}"); }
+        sb.AppendLine();
+
+        sb.AppendLine("== TOC 数据轨道（会话起点） ==");
+        try
+        {
+            var devices = new SimpleBurn.Services.WindowsDiscService().ListDevices();
+            bool any = false;
+            foreach (var d in devices)
+            {
+                if (SimpleBurn.Native.WindowsCdRom.TryReadToc(d.DevicePath, out var toc) && toc is not null)
+                {
+                    any = true;
+                    sb.AppendLine($"{d.DevicePath[..2]}: 会话起点 [{string.Join(", ", toc.DataTrackStarts)}]，lead-out LBA {toc.LeadOutLba}");
+                }
+            }
+            if (!any) sb.AppendLine("（读不到 TOC：无盘或非 CD 类介质）");
+        }
+        catch (Exception ex) { sb.AppendLine($"TOC 读取失败：{ex.Message}"); }
+        sb.AppendLine();
+
+        sb.AppendLine("== 常见占用原因 ==");
+        sb.AppendLine("• 资源管理器打开了这张光盘的窗口——关闭后重试。");
+        sb.AppendLine("• 杀毒软件 / 虚拟光驱工具正在扫描或挂载介质。");
+        sb.AppendLine("• 若 format.com 格式化卡住：拔插光盘或重启后重试（完整格式化 DVD-RW 需 20-40 分钟，属正常）。");
     }
+
+    private static string FormatBytesSafe(long bytes) =>
+        bytes switch { <= 0 => "0 B", < 1024 * 1024 => $"{bytes / 1024.0:0} KB", < 1024L * 1024 * 1024 => $"{bytes / 1024.0 / 1024:0.0} MB", _ => $"{bytes / 1024.0 / 1024 / 1024:0.00} GB" };
 
     private static string Run(string exe, IReadOnlyList<string> args, int timeoutMs = 4000)
     {

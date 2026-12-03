@@ -38,7 +38,7 @@ macOS 系统的 DiscRecording（drutil / hdiutil，含 `-noforceclose`）对 DVD
 | 端 | 引擎 | 首会话 | 追加 | 提权 |
 |---|---|---|---|---|
 | mac | `mkisofs 3.02a09` + `growisofs 7.1` | `growisofs -Z <dev> -R -J -V <label> <staging>` | `growisofs -M <dev> …`（包装 mkisofs 把 `-M -` 的 stdin 落临时文件） | 否 |
-| Windows | IMAPI2FS | 格式化 UDF 2.01 + 写入 | IMAPI 多区段导入 | 否 |
+| Windows | IMAPI2FS / format.com | RW：format.com UDF 2.01 + 直写；一次性：IMAPI ISO9660+Joliet 多会话 | IMAPI 导入 | 否 |
 | Kylin | `mkisofs` + `growisofs`（一次性介质）/ `mkudffs`（可擦写） | `growisofs -Z /dev/sr0=<iso>` | `growisofs -C <start>,<nwa> -M /dev/sr0=<iso>`，镜像先用 `mkisofs -C 0,<nwa>` 预偏移 | `pkexec` 一次（worker 以 root 执行） |
 
 macOS 关键参数：
@@ -196,3 +196,17 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 真机结果（Kylin V10 SP1 / HL-DT-ST DVDRAM DB65SL1 / DVD-R 4.7GB）：连续多次独立会话追加全部正确；写后校验走 xorriso 抽取通过；写入完成正常弹盘。
 
 剩余：Kylin 空白盘初始化 → macOS 追加；Windows 端初始化/追加；Windows 端读取并入同一份验证记录。
+
+## 快照 2026-12-03 · 2.2.0：Windows 端适配完成
+
+- **引擎**：`WindowsDiscService` 重写为与 mac/linux 同等能力。可擦写介质（DVD±RW / DVD-RAM / BD-RE）走 format.com 整盘 UDF 2.01 + File.Copy 直写；一次性介质（DVD-R / DVD+R / CD-R / BD-R）走系统内置 **IMAPI2/IMAPI2FS**（`WindowsImapi.cs`，dynamic COM）：空白首会话 / 追加时 `ImportFileSystem` 导入既有会话，产出 ISO9660+Joliet 多会话、保持 appendable，与 mac / 麒麟 growisofs 产出的盘互相追加。
+- **新文件**：`SimpleBurn/Services/WindowsImapi.cs`（COM 封装：枚举/探测/擦除/多会话烧录/ISO 直烧/取消）、`SimpleBurn/Native/WindowsCdRom.cs`（IOCTL_CDROM_READ_TOC 解析数据轨与会话起点）。
+- **会话读取并入同一份验证记录**：`ReadDiscSessions` / `ExportSession` 直接复用共享 `IsoSessionReader`（`\\.\D:` 裸设备），写后校验同 mac/linux 流程（会话数核对 + 逐文件 SHA-256 读回比对，SHA256SUMS.txt 落盘根）。
+- **共享代码零改动原则**：MainWindowViewModel 6 处 dispatch、DoctorService 均为增量 Windows 分支；mac/linux 行为未动；`WindowsDiscService` 是平台服务类（与 MacOsDiscService/LinuxDiscService 同级），遵循 session-2181d45d（Linux 端适配）确立的共享代码 + 平台服务类模式。
+- **修复**：`BuildFormatArguments` 盘符规范化（"D:\" / "D:" / "D:\\" → "D"，原实现对 "D:\\" 产生 "D::" 无效盘符）；`"/V:" + SanitizeLabel` 补上调用括号（C# 14 方法组隐式转委托导致卷标变成 "System.Func`2[…]"，2.1.27 以来一直带着、测试未断言 args[3] 故未暴露）。
+- **诊断**：`DoctorService.CollectWindows` 从占位文案改为真实体检（IMAPI 可用性 / format.com / 管理员权限 / 光驱列表 / 媒体状态 / TOC 数据轨）。
+- **打包**：`scripts/package-windows.sh [win-x64|win-arm64]` → `dist/windows/SimpleBurn-<版本>-<RID>.zip`，自包含。
+- 测试：86/86 通过（新增/修复 WindowsFormat 断言链）。
+- 真机验证项（待用户执行）：Windows 空白 DVD-R 首刻 → mac 追加；Windows 追加刻录 → Windows/mac 读全部会话；Windows 弹盘前安全移除提示。
+
+剩余：Windows 真机端到端验证。

@@ -9,6 +9,8 @@ public enum DiscState
     Blank,
     /// <summary>已是 UDF 2.01：直接追加，无需格式化。</summary>
     ReadyUdf201,
+    /// <summary>可擦写盘（+RW/-RW/RAM）且已无追加空间：整盘重写，旧文件由软件读回合并。</summary>
+    Rewritable,
     /// <summary>有数据但不是 UDF 2.01：写入前需弹窗确认格式化。</summary>
     NeedsFormat,
     /// <summary>不支持的一次性介质（DVD-R/CD-R 等）：无法反复追加。</summary>

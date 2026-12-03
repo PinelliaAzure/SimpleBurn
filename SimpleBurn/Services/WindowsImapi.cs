@@ -173,60 +173,148 @@ internal static class WindowsImapi
     {
         RunSta(() =>
         {
-            dynamic recorder = CreateCom(ProgIdDiscRecorder);
-            dynamic data = CreateCom(ProgIdFormat2Data);
-            dynamic fsi = CreateCom(ProgIdFileSystemImage);
-            try
+            // 顺序不能变：IMAPI 要求先 ChooseImageDefaults 定好块大小/物理类型，
+            // 再挂 MultisessionInterfaces（否则挂接口报 0xC0AAB162），最后 ImportFileSystem。
+            // 注意：IMAPI 只支持"导入旧会话再写"，因此新会话的目录里会包含旧文件（合并语义）；
+            // 想要每会话独立，需要绕开 IMAPI 自己写盘（见后续版本）。
+            Exception? lastError = null;
+            for (int tryNo = 0; tryNo < 2; tryNo++)
             {
-                recorder.InitializeDiscRecorder(uniqueId);
-                data.Recorder = recorder;
-                data.ClientName = ClientName;
-                data.ForceMediaToBeClosed = false;
-                data.DisableConsumerFirmwareSync = true;
-                if (speedKbps > 0) data.RequestedSpeed = speedKbps;
-
-                fsi.FileSystemsToCreate = FsiIso9660 | FsiJoliet;
-                if (append)
-                {
-                    log?.Invoke("导入已有会话（多区段追加）…");
-                    object[] multisession = (object[])data.MultisessionInterfaces;
-                    fsi.MultisessionInterfaces = multisession;
-                    int imported = fsi.ImportFileSystem();
-                    log?.Invoke($"已导入既有会话（文件系统类型 {imported}）");
-                }
-                else
-                {
-                    fsi.ChooseImageDefaultsForMediaType(physicalType);
-                }
-                // 卷标放在导入/选默认之后设置，保证每个会话都用用户输入的卷标。
-                fsi.VolumeName = volumeLabel;
-
-                fsi.Root.AddTree(stagingDir, false);
-                dynamic result = fsi.CreateResultImage();
-                log?.Invoke($"镜像生成完毕（{result.TotalBlocks} 块），开始写入…");
-
-                SetCancelTarget(data);
+                if (tryNo > 0) Thread.Sleep(2000);
+                dynamic? recorder = null, data = null, fsi = null;
                 try
                 {
-                    using var reg = ct.Register(RequestCancel);
-                    data.Write(result.ImageStream);
+                    recorder = CreateCom(ProgIdDiscRecorder);
+                    data = CreateCom(ProgIdFormat2Data);
+                    fsi = CreateCom(ProgIdFileSystemImage);
+                    recorder.InitializeDiscRecorder(uniqueId);
+                    data.Recorder = recorder;
+                    data.ClientName = ClientName;
+                    data.ForceMediaToBeClosed = false;
+                    try { data.DisableConsumerFirmwareSync = true; }
+                    catch (Exception ex) { log?.Invoke($"跳过 DisableConsumerFirmwareSync（{ex.GetType().Name}）"); }
+                    if (speedKbps > 0) data.RequestedSpeed = speedKbps;
+                    try { log?.Invoke($"[IMAPI] 盘片状态：heuristicallyBlank={data.MediaHeuristicallyBlank}"); }
+                    catch { /* 旧接口无此属性 */ }
+
+                    if (physicalType > 0) fsi.ChooseImageDefaultsForMediaType(physicalType);
+                    else fsi.ChooseImageDefaults(recorder);
+                    log?.Invoke("[IMAPI] 已选镜像默认值");
+                    fsi.FileSystemsToCreate = FsiIso9660 | FsiJoliet;
+
+                    if (append)
+                    {
+                        object[] multisession = (object[])data.MultisessionInterfaces;
+                        log?.Invoke($"[IMAPI] 多会话接口 {multisession.Length} 个");
+                        fsi.MultisessionInterfaces = multisession;
+                        log?.Invoke("[IMAPI] 多会话接口已挂到文件系统镜像");
+                    }
+
+                    // 卷标要在导入之后设置，保证新会话用用户输入的卷标。
+                    if (append)
+                    {
+                        log?.Invoke("[IMAPI] 导入已有会话（合并）…");
+                        int imported = fsi.ImportFileSystem();
+                        log?.Invoke($"[IMAPI] 已导入既有会话（文件系统类型 {imported}）");
+                    }
+                    fsi.VolumeName = volumeLabel;
+
+                    fsi.Root.AddTree(stagingDir, false);
+                    log?.Invoke("[IMAPI] 文件已入镜像目录，生成结果镜像…");
+                    dynamic result = fsi.CreateResultImage();
+                    log?.Invoke($"镜像生成完毕（{result.TotalBlocks} 块），开始写入…");
+
+                    SetCancelTarget(data);
+                    try
+                    {
+                        using var reg = ct.Register(RequestCancel);
+                        data.Write(result.ImageStream);
+                    }
+                    finally
+                    {
+                        ClearCancelTarget();
+                    }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    log?.Invoke($"写入失败（0x{ex.HResult:X8}）：{ex.Message}");
+                    bool retryable = ex.HResult == unchecked((int)0xC0AAB162);
+                    if (!retryable || tryNo == 1) break;
+                    log?.Invoke("多会话参数无效，重试一次…");
                 }
                 finally
                 {
-                    ClearCancelTarget();
+                    if (fsi != null) Marshal.ReleaseComObject(fsi);
+                    if (data != null) Marshal.ReleaseComObject(data);
+                    if (recorder != null) Marshal.ReleaseComObject(recorder);
+                }
+            }
+            if (lastError != null) throw lastError;
+        });
+        ThrowIfCancelled(ct);
+    }
+
+    /// <summary>
+    /// 只生成镜像文件（不导入旧会话）：给原生 SPT 写盘用，新会话只含本次文件。
+    /// 调用方负责删除返回的临时文件。
+    /// </summary>
+    public static string CreateIsoFile(string uniqueId, string stagingDir, string volumeLabel,
+        int physicalType, Action<string>? log = null)
+    {
+        string path = Path.Combine(Path.GetTempPath(),
+            "simpleburn-" + Guid.NewGuid().ToString("N")[..8] + ".iso");
+        RunSta(() =>
+        {
+            dynamic? recorder = null;
+            dynamic fsi = CreateCom(ProgIdFileSystemImage);
+            try
+            {
+                if (physicalType > 0)
+                {
+                    fsi.ChooseImageDefaultsForMediaType(physicalType);
+                }
+                else
+                {
+                    recorder = CreateCom(ProgIdDiscRecorder);
+                    recorder.InitializeDiscRecorder(uniqueId);
+                    fsi.ChooseImageDefaults(recorder);
+                }
+                fsi.FileSystemsToCreate = FsiIso9660 | FsiJoliet;
+                fsi.VolumeName = volumeLabel;
+                fsi.Root.AddTree(stagingDir, false);
+                dynamic result = fsi.CreateResultImage();
+                log?.Invoke($"[IMAPI] 独立会话镜像已生成（{result.TotalBlocks} 块）");
+
+                IStream stream = (IStream)result.ImageStream;
+                using FileStream file = File.Create(path);
+                var buffer = new byte[64 * 1024];
+                IntPtr readPtr = Marshal.AllocHGlobal(4);
+                try
+                {
+                    while (true)
+                    {
+                        stream.Read(buffer, buffer.Length, readPtr);
+                        int n = Marshal.ReadInt32(readPtr);
+                        if (n <= 0) break;
+                        file.Write(buffer, 0, n);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(readPtr);
                 }
             }
             finally
             {
                 Marshal.ReleaseComObject(fsi);
-                Marshal.ReleaseComObject(data);
-                Marshal.ReleaseComObject(recorder);
+                if (recorder != null) Marshal.ReleaseComObject(recorder);
             }
         });
-        ThrowIfCancelled(ct);
+        return path;
     }
 
-    /// <summary>把现成的 ISO 镜像直接烧录（仅空白盘，等价 growisofs -Z dev=image）。</summary>
     public static void BurnImage(string uniqueId, string isoPath, int speedKbps,
         CancellationToken ct, Action<string>? log = null)
     {
@@ -364,6 +452,30 @@ internal static class WindowsImapi
     private static void ClearCancelTarget()
     {
         lock (Gate) _cancelTarget = null;
+    }
+
+    /// <summary>诊断用：打印多会话接口的类型与顺序流位置，定位 0xC0AAB162 时看链条是否断裂。</summary>
+    private static string DescribeMultisession(object ms)
+    {
+        var sb = new System.Text.StringBuilder(ms.GetType().Name);
+        foreach (string prop in new[]
+                 {
+                     "IsSequential", "IsFirstSessionBlank", "FixedPacketSize",
+                     "StartAddressOfFirstSession", "LastWrittenAddress", "NextWritableAddress",
+                 })
+        {
+            try
+            {
+                object? v = ms.GetType().InvokeMember(prop,
+                    System.Reflection.BindingFlags.GetProperty, null, ms, null);
+                sb.Append(' ').Append(prop).Append('=').Append(v);
+            }
+            catch
+            {
+                // 接口没有该属性（或需要强类型转换），跳过
+            }
+        }
+        return sb.ToString();
     }
 
     private static void ThrowIfCancelled(CancellationToken ct)

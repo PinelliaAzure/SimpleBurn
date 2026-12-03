@@ -27,23 +27,40 @@ public static class IsoSessionReader
     private const int MaxDirectoryBytes = 4 * 1024 * 1024;
 
     /// <summary>读取全部会话。设备读不了时 FileListComplete=false，只保留位置信息。</summary>
+    /// <summary>裸设备扇区读取器：读 lba 起 count 个 2048 字节扇区，返回至少 count×2048 字节（不足视为读到尾部）。</summary>
+    public delegate byte[] SectorReader(int lba, int count);
+
     public static IReadOnlyList<DiscSession> ReadSessions(
         string rawDevice, IReadOnlyList<int> trackStarts, int lastRecordedExtent)
     {
-        var sessions = new List<DiscSession>();
-        if (trackStarts.Count == 0) return sessions;
-
-        FileStream? stream = null;
+        FileStream? stream;
         try
         {
             // FileShare.ReadWrite：挂载状态下也允许打开裸设备普通读。
             stream = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
                 SectorSize, FileOptions.None);
         }
-        catch
+        catch (Exception ex)
         {
-            stream = null;
+            AppLogger.Warn($"[IsoSessionReader] 打开裸设备失败：{rawDevice} → {ex.Message}");
+            return Array.Empty<DiscSession>();
         }
+        using (stream)
+            return ReadSessionsCore((lba, count) => ReadSectors(stream, lba, count), trackStarts, lastRecordedExtent, null);
+    }
+
+    /// <summary>
+    /// 用外部扇区读取器读全部会话（Windows 用 SCSI 直通 READ(10)，不依赖 FileStream 打开卷设备）。
+    /// </summary>
+    public static IReadOnlyList<DiscSession> ReadSessions(SectorReader reader,
+        IReadOnlyList<int> trackStarts, int lastRecordedExtent, string? diagTag = null)
+        => ReadSessionsCore(reader, trackStarts, lastRecordedExtent, diagTag);
+
+    private static IReadOnlyList<DiscSession> ReadSessionsCore(SectorReader read,
+        IReadOnlyList<int> trackStarts, int lastRecordedExtent, string? diagTag)
+    {
+        var sessions = new List<DiscSession>();
+        if (trackStarts.Count == 0) return sessions;
 
         try
         {
@@ -59,30 +76,28 @@ public static class IsoSessionReader
                 var sizes = new List<long>();
                 bool complete = false;
 
-                if (stream is not null)
+                try
                 {
-                    try
+                    var volume = ReadVolume(read, start);
+                    if (volume is not null)
                     {
-                        var volume = ReadVolume(stream, start);
-                        if (volume is not null)
-                        {
-                            label = volume.Value.Label;
-                            recordedAt = volume.Value.RecordedAt;
-                            // 会话间隙（~190MB）不属于任何会话：优先用卷自报的空间大小当会话体积。
-                            if (volume.Value.SpaceSize > 0)
-                                sizeBytes = (long)volume.Value.SpaceSize * SectorSize;
-                            // 合并写入的镜像（mkisofs -M -C）目录里是绝对 LBA；独立会话镜像
-                            // （mkisofs 直接生成）目录里是相对会话起点的 LBA，需要加偏移。
-                            int baseOffset = volume.Value.RootLba < start ? start : 0;
-                            WalkDirectory(stream, volume.Value.RootLba + baseOffset, volume.Value.RootSize,
-                                volume.Value.Joliet, baseOffset, files, sizes);
-                            complete = true;
-                        }
+                        label = volume.Value.Label;
+                        recordedAt = volume.Value.RecordedAt;
+                        // 会话间隙（~190MB）不属于任何会话：优先用卷自报的空间大小当会话体积。
+                        if (volume.Value.SpaceSize > 0)
+                            sizeBytes = (long)volume.Value.SpaceSize * SectorSize;
+                        // 合并写入的镜像（mkisofs -M -C）目录里是绝对 LBA；独立会话镜像
+                        // （mkisofs 直接生成）目录里是相对会话起点的 LBA，需要加偏移。
+                        int baseOffset = volume.Value.RootLba < start ? start : 0;
+                        WalkDirectory(read, volume.Value.RootLba + baseOffset, volume.Value.RootSize,
+                            volume.Value.Joliet, baseOffset, files, sizes);
+                        complete = true;
                     }
-                    catch
-                    {
-                        complete = false;
-                    }
+                }
+                catch (Exception ex)
+                {
+                    if (i == 0)
+                        AppLogger.Warn($"[IsoSessionReader] 会话 {start} 读取失败：{ex.Message}");
                 }
 
                 sessions.Add(new DiscSession
@@ -98,13 +113,13 @@ public static class IsoSessionReader
                 });
             }
         }
-        finally
+        catch (Exception ex)
         {
-            stream?.Dispose();
+            AppLogger.Warn($"[IsoSessionReader] 会话读取中断{(diagTag is null ? string.Empty : $"（{diagTag}）")}：{ex.Message}");
         }
 
-        // dvd+rw-mediainfo 有时会把介质末尾的"下一可写位置"当成一条额外轨道（没有卷、没有文件、
-        // 体积按整盘算）。它会让界面多出「会话 N · 0 个文件 · 3.4 GB」这种幽灵条目，去掉。
+        // 幽灵尾轨清理：dvd+rw-mediainfo 常把介质末尾"下一可写位置"当成一条额外轨道
+        // （没有卷、没有文件、体积按整盘算），会让界面多出「会话 N · 0 个文件 · 3.4 GB」。
         if (sessions.Count > 0)
         {
             var last = sessions[^1];
@@ -124,12 +139,19 @@ public static class IsoSessionReader
     {
         using var stream = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
             256 * 1024, FileOptions.None);
-        var volume = ReadVolume(stream, sessionStart)
-                     ?? throw new InvalidOperationException("无法识别这个会话的卷结构（可能是空白或已损坏）。");
-        return ExportWalk(stream, sessionStart, volume, targetDir, only, log, onBytes);
+        return ExportVolume((lba, count) => ReadSectors(stream, lba, count), sessionStart, targetDir, only, log, onBytes);
     }
 
-    private static int ExportWalk(FileStream stream, int sessionStart, VolumeInfo volume, string targetDir,
+    /// <summary>用外部扇区读取器导出会话（Windows SCSI 直通路径）。</summary>
+    public static int ExportVolume(SectorReader read, int sessionStart, string targetDir,
+        IReadOnlyCollection<string>? only = null, Action<string>? log = null, Action<long>? onBytes = null)
+    {
+        var volume = ReadVolume(read, sessionStart)
+                     ?? throw new InvalidOperationException("无法识别这个会话的卷结构（可能是空白或已损坏）。");
+        return ExportWalk(read, sessionStart, volume, targetDir, only, log, onBytes);
+    }
+
+    private static int ExportWalk(SectorReader read, int sessionStart, VolumeInfo volume, string targetDir,
         IReadOnlyCollection<string>? only, Action<string>? log, Action<long>? onBytes)
     {
         // 独立会话镜像内 LBA 相对会话起点；合并会话镜像内为绝对 LBA（见 WalkDirectory 注释）。
@@ -143,7 +165,7 @@ public static class IsoSessionReader
             var (lba, size, rel) = queue.Dequeue();
             int sectorCount = Math.Clamp((size + SectorSize - 1) / SectorSize, 1, MaxDirectoryBytes / SectorSize);
             byte[] data;
-            try { data = ReadSectors(stream, lba, sectorCount); }
+            try { data = read(lba, sectorCount); }
             catch { continue; }
 
             foreach (var record in ParseDirectory(data, volume.Joliet))
@@ -167,7 +189,7 @@ public static class IsoSessionReader
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     try
                     {
-                        CopyFileRange(stream, record.Lba + baseOffset, record.Size, target, onBytes);
+                        CopyFileRange(read, record.Lba + baseOffset, record.Size, target, onBytes);
                         written++;
                         log?.Invoke(childRel);
                     }
@@ -340,6 +362,7 @@ public static class IsoSessionReader
         }
         using FileStream stream = opened
             ?? throw new FileNotFoundException($"光盘设备暂不可读：{rawDevice}");
+        SectorReader read = (lba, count) => ReadSectors(stream, lba, count);
         var volume = ReadVolume(stream, sessionStart);
         if (volume is null)
         {
@@ -365,7 +388,7 @@ public static class IsoSessionReader
             var (lba, size, rel) = queue.Dequeue();
             int sectorCount = Math.Clamp((size + SectorSize - 1) / SectorSize, 1, MaxDirectoryBytes / SectorSize);
             byte[] data;
-            try { data = ReadSectors(stream, lba, sectorCount); }
+            try { data = read(lba, sectorCount); }
             catch { continue; }
 
             foreach (var record in ParseDirectory(data, vol.Joliet))
@@ -439,42 +462,49 @@ public static class IsoSessionReader
         public bool Passed => Mismatched == 0 && Missing == 0;
     }
 
-    private static void CopyFileRange(FileStream src, int startLba, long size, string dest, Action<long>? onBytes = null)
+    private static void CopyFileRange(SectorReader read, int startLba, long size, string dest, Action<long>? onBytes = null)
     {
-        src.Seek((long)startLba * SectorSize, SeekOrigin.Begin);
         using var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
-        byte[] buffer = new byte[1 << 20];
-        // 裸设备要求按扇区对齐读写：请求长度向上取整到 2048，写入时再裁掉尾部多余字节，
-        // 否则 FileStream 的最后一次不满扇区读取会得到 EINVAL。
+        // 裸设备按扇区读：请求长度向上取整到 2048，写入时再裁掉尾部多余字节。
         long padded = (size + SectorSize - 1) / SectorSize * SectorSize;
         long remaining = padded;
         long left = size;
+        int offset = 0;
         while (remaining > 0)
         {
-            int want = (int)Math.Min(buffer.Length, remaining);
-            int read;
+            int want = (int)Math.Min(1 << 20, remaining);
+            int sectors = Math.Max(1, (want + SectorSize - 1) / SectorSize);
+            byte[] data;
             try
             {
-                read = src.Read(buffer, 0, want);
+                data = read(startLba + offset, sectors);
             }
-            catch (IOException) when (dst.Length > 0)
+            catch
             {
                 // 会话尾部可能落在未写入区域（光驱对越界读返回 EIO/EINVAL）：
                 // 已经拿到的部分照常保留，不再当作整个文件失败。
                 break;
             }
-            if (read <= 0) break;
-            int toWrite = (int)Math.Min(read, left);
-            dst.Write(buffer, 0, toWrite);
-            left -= toWrite;
-            remaining -= read;
-            if (toWrite > 0) onBytes?.Invoke(toWrite);
+            if (data.Length <= 0) break;
+            int toWrite = (int)Math.Min(data.Length, left);
+            if (toWrite > 0)
+            {
+                dst.Write(data, 0, toWrite);
+                left -= toWrite;
+                onBytes?.Invoke(toWrite);
+            }
+            int used = Math.Min(data.Length, want);
+            remaining -= used;
+            offset += Math.Max(1, used / SectorSize);
         }
     }
 
-    private static string Sanitize(string name)
+    internal static string Sanitize(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        // ISO 9660 文件标识带版本后缀 ";1"（IMAPI 连 Joliet 名字也加），显示前去掉
+        int semi = name.LastIndexOf(';');
+        if (semi > 0 && name[(semi + 1)..].Trim().All(char.IsDigit)) name = name[..semi];
         var chars = name.Select(c => c is '/' or ':' || c == '\\' || c == (char)0 ? '_' : c).ToArray();
         return new string(chars).Trim().Trim('.');
     }
@@ -486,16 +516,16 @@ public static class IsoSessionReader
     internal readonly record struct VolumeInfo(string Label, string RecordedAt, int RootLba, int RootSize, int SpaceSize, bool Joliet);
 
     /// <summary>读会话起始处的 PVD（sector+16）与 Joliet SVD（sector+17）。有 Joliet 时目录走 SVD 根。</summary>
-    internal static VolumeInfo? ReadVolume(FileStream stream, int sessionStart)
+    internal static VolumeInfo? ReadVolume(SectorReader read, int sessionStart)
     {
-        byte[] pvd = ReadSectors(stream, sessionStart + 16, 1);
+        byte[] pvd = read(sessionStart + 16, 1);
         if (!IsDescriptor(pvd, 1)) return null;
 
         // Joliet：类型 2 的补充卷描述符，转义序列在偏移 88（"%/@E" "%/C" "%/@"）。
         byte[]? svd = null;
         try
         {
-            byte[] candidate = ReadSectors(stream, sessionStart + 17, 1);
+            byte[] candidate = read(sessionStart + 17, 1);
             if (IsDescriptor(candidate, 2) && IsJolietEscape(candidate))
                 svd = candidate;
         }
@@ -512,6 +542,9 @@ public static class IsoSessionReader
         int spaceSize = pvd[80] | (pvd[81] << 8) | (pvd[82] << 16) | (pvd[83] << 24);
         return new VolumeInfo(label, recordedAt, root.Value.Lba, root.Value.Size, spaceSize, joliet);
     }
+
+    internal static VolumeInfo? ReadVolume(FileStream stream, int sessionStart) =>
+        ReadVolume((lba, count) => ReadSectors(stream, lba, count), sessionStart);
 
     // ------------------------------------------------------------------
     // 会话起点扫描（不依赖 dvd+rw-mediainfo：挂载时它拿不到裸设备）
@@ -544,13 +577,14 @@ public static class IsoSessionReader
             int cursor = 0;
             while (starts.Count < Math.Clamp(expectedSessions, 1, 20))
             {
-                var volume = ReadVolume(stream, cursor);
+                var read = (SectorReader)((lba, count) => ReadSectors(stream, lba, count));
+                var volume = ReadVolume(read, cursor);
                 if (volume is null) break;
                 starts.Add(cursor);
                 cursorSpace = volume.Value.SpaceSize;
                 if (starts.Count >= expectedSessions) break;
 
-                int? nextDescriptor = FindNextDescriptor(stream, cursor + cursorSpace + 1);
+                int? nextDescriptor = FindNextDescriptor(read, cursor + cursorSpace + 1);
                 if (nextDescriptor is null) break;
                 cursor = nextDescriptor.Value - 16;
             }
@@ -565,7 +599,7 @@ public static class IsoSessionReader
     }
 
     /// <summary>从 hint 起向后扫描下一个卷描述符（PVD/SVD），返回其 LBA；找不到或超预算返回 null。</summary>
-    private static int? FindNextDescriptor(FileStream stream, int hint)
+    private static int? FindNextDescriptor(SectorReader read, int hint)
     {
         int lba = hint;
         int limit = hint + SessionGapScanSectors;
@@ -575,7 +609,7 @@ public static class IsoSessionReader
             if (clock.Elapsed > ScanTimeBudget) return null;
             int count = Math.Min(ScanChunkSectors, limit - lba);
             byte[] data;
-            try { data = ReadSectors(stream, lba, count); }
+            try { data = read(lba, count); }
             catch { return null; }
 
             for (int i = 0; i < count; i++)
@@ -695,7 +729,7 @@ public static class IsoSessionReader
     // 目录树遍历
     // ------------------------------------------------------------------
 
-    private static void WalkDirectory(FileStream stream, int rootLba, int rootSize, bool joliet,
+    private static void WalkDirectory(SectorReader read, int rootLba, int rootSize, bool joliet,
         int baseOffset, List<string> files, List<long> sizes)
     {
         var queue = new Queue<(int Lba, int Size, string Rel, int Depth)>();
@@ -707,13 +741,15 @@ public static class IsoSessionReader
             var (lba, size, rel, depth) = queue.Dequeue();
             int sectorCount = Math.Clamp((size + SectorSize - 1) / SectorSize, 1, MaxDirectoryBytes / SectorSize);
             byte[] data;
-            try { data = ReadSectors(stream, lba, sectorCount); }
+            try { data = read(lba, sectorCount); }
             catch { continue; }
 
             foreach (var record in ParseDirectory(data, joliet))
             {
                 if (count >= MaxFiles) break;
-                string childRel = rel.Length == 0 ? record.Name : rel + "/" + record.Name;
+                string name = Sanitize(record.Name);
+                if (name.Length == 0) continue;
+                string childRel = rel.Length == 0 ? name : rel + "/" + name;
                 if (record.IsDirectory)
                 {
                     if (depth + 1 < MaxDepth) queue.Enqueue((record.Lba + baseOffset, record.Size, childRel, depth + 1));

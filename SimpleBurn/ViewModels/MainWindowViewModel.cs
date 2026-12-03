@@ -322,7 +322,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         ? "—"
         : SelectedDevice.State == DiscState.NotRewritable
             ? $"{FormatBytes(SelectedDevice.UsedBytes)} 已用 / 光盘已关闭"
-            : $"{FormatBytes(SelectedDevice.FreeBytes)} 可用 / {FormatBytes(SelectedDevice.CapacityBytes)}";
+            : SelectedDevice.State == DiscState.Rewritable
+                ? $"{FormatBytes(SelectedDevice.UsedBytes)} 已用 / 可重写"
+                : $"{FormatBytes(SelectedDevice.FreeBytes)} 可用 / {FormatBytes(SelectedDevice.CapacityBytes)}";
 
     public double CapacityRatio => SelectedDevice is null || SelectedDevice.CapacityBytes <= 0
         ? 0
@@ -393,9 +395,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public async Task LoadSessionsAsync()
     {
         var device = SelectedDevice;
-        // 会话扫描走独立子进程裸读设备（IsoSessionReader.RunCliScan），macOS / Linux 通用；
-        // Windows 的盘符模型暂不支持，直接跳过。
-        if (!PlatformHelper.IsMacOS && !PlatformHelper.IsLinux) return;
+        // macOS / Linux 走独立子进程裸读设备（IsoSessionReader.RunCliScan）；
+        // Windows 由 WindowsDiscService.ReadDiscSessions 经 SCSI 直通轨道起点同步读取。
+        if (!PlatformHelper.IsMacOS && !PlatformHelper.IsLinux && !PlatformHelper.IsWindows) return;
         if (device is null) return;   // 刷新间隙保持上次列表，真正没盘时由 ApplyDevices 清空
         if (device.Sessions == 0)
         {
@@ -456,7 +458,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             int count = await Task.Run(() =>
                 service is MacOsDiscService mac
                     ? mac.ExportSession(session, device.DevicePath, targetDir)
-                    : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir),
+                    : service is WindowsDiscService win
+                        ? win.ExportSession(session, device.DevicePath, targetDir)
+                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir),
                 ct).ConfigureAwait(true);
             Log($"导出完成：会话 {session.Index} 共 {count} 个文件 → {targetDir}");
         }
@@ -620,7 +624,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 total += await Task.Run(() =>
                     service is MacOsDiscService mac
                         ? mac.ExportSession(session, device.DevicePath, targetDir, paths)
-                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
+                        : service is WindowsDiscService win
+                            ? win.ExportSession(session, device.DevicePath, targetDir, paths)
+                            : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
                     ct).ConfigureAwait(true);
             }
             Log($"导出完成：共 {total} 个文件 → {targetDir}");
@@ -651,7 +657,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 await Task.Run(() =>
                     service is MacOsDiscService mac
                         ? mac.ExportSession(session, device.DevicePath, tempDir, paths)
-                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, tempDir, paths),
+                        : service is WindowsDiscService win
+                            ? win.ExportSession(session, device.DevicePath, tempDir, paths)
+                            : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, tempDir, paths),
                     ct).ConfigureAwait(true);
                 foreach (var e in group)
                 {
@@ -726,7 +734,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                     };
                     return service is MacOsDiscService mac
                         ? mac.ExportSession(sessionCopy, device.DevicePath, dir, only, null, onBytes)
-                        : IsoSessionReader.ExportVolume(device.DevicePath, sessionCopy.StartLba, dir, only, null, onBytes);
+                        : service is WindowsDiscService win
+                            ? win.ExportSession(sessionCopy, device.DevicePath, dir, only, null, onBytes)
+                            : IsoSessionReader.ExportVolume(device.DevicePath, sessionCopy.StartLba, dir, only, null, onBytes);
                 }, token).ConfigureAwait(true);
             }
             Log($"导出完成：共 {files} 个文件 → {targetDir}");
@@ -804,7 +814,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             int count = await Task.Run(() =>
                 service is MacOsDiscService mac
                     ? mac.ExportSession(session, device.DevicePath, targetDir, paths)
-                    : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
+                    : service is WindowsDiscService win
+                        ? win.ExportSession(session, device.DevicePath, targetDir, paths)
+                        : IsoSessionReader.ExportVolume(device.DevicePath, session.StartLba, targetDir, paths),
                 ct).ConfigureAwait(true);
             Log($"导出完成：会话 {session.Index} 共 {count} 个文件 → {targetDir}");
         }
@@ -820,7 +832,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             MacOsDiscService mac => mac.ReadDiscSessions(devicePath, expectedSessions),
             LinuxDiscService linux => linux.ReadDiscSessions(devicePath, expectedSessions),
-            _ => null,   // Windows 盘符模型暂不支持
+            WindowsDiscService win => win.ReadDiscSessions(devicePath, expectedSessions),
+            _ => null,
         };
 
     private void ApplySessions(IReadOnlyList<DiscSession> sessions)
@@ -843,7 +856,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private long PlannedAvailable => SelectedDevice is null
         ? 0
-        : SelectedDevice.State == DiscState.Blank
+        : SelectedDevice.State is DiscState.Blank or DiscState.Rewritable
             ? SelectedDevice.CapacityBytes
             : SelectedDevice.FreeBytes;
 
@@ -857,6 +870,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             var device = SelectedDevice;
             if (device is null || Files.Count == 0) return string.Empty;
             if (device.State == DiscState.NotRewritable) return "这张光盘已关闭，无法再写入";
+            if (device.State == DiscState.Rewritable)
+                return $"可重写光盘：本次会整盘重写（旧文件保留），可写 {FormatBytes(PlannedAvailable)}";
             if (IsIsoBurn)
             {
                 return device.State == DiscState.Blank
@@ -880,6 +895,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             string media = string.IsNullOrWhiteSpace(device.MediaType) ? "光盘" : device.MediaType;
             if (device.State == DiscState.NotRewritable)
                 return $"{media} · 已用 {FormatBytes(device.UsedBytes)} · 请换一张空白 DVD-R 或可擦写盘";
+            if (device.State == DiscState.Rewritable)
+                return $"{media} · 整盘重写 · 旧文件先读回再合并（本盘已用 {FormatBytes(device.UsedBytes)}）";
             if (IsIsoBurn)
             {
                 string hint = device.State == DiscState.Blank
@@ -897,13 +914,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public string PlanTone => PlanBlocked ? "Warning" : "Success";
 
     public bool CanWrite => !IsBusy && SelectedDevice is not null
-        && SelectedDevice.State is DiscState.Blank or DiscState.ReadyUdf201 or DiscState.NeedsFormat
+        && SelectedDevice.State is DiscState.Blank or DiscState.ReadyUdf201 or DiscState.NeedsFormat or DiscState.Rewritable
         && Files.Count > 0;
 
     public string PrimaryButtonText => SelectedDevice?.State switch
     {
         DiscState.Blank => IsIsoBurn ? "烧录镜像" : "初始化并写入",
         DiscState.ReadyUdf201 => "追加文件",
+        DiscState.Rewritable => "重写光盘",
         DiscState.NeedsFormat => "格式化并写入",
         _ => "写入光盘"
     };
@@ -1074,6 +1092,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 StatusDetail = "已有数据 · 新文件作为新会话追加，原有文件保留";
                 StatusTone = "Success";
                 break;
+            case DiscState.Rewritable:
+                StatusTitle = "可重写";
+                StatusDetail = "这块盘不能再追加会话；写入时会先读回旧文件，再整盘重写（旧文件保留）";
+                StatusTone = "Success";
+                break;
             case DiscState.NeedsFormat:
                 StatusTitle = "需要格式化";
                 StatusDetail = "盘上有其他格式数据，写入前会先确认";
@@ -1148,11 +1171,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 : "这张光盘不可反复写，请换用 DVD-RW / DVD+RW / DVD-RAM。";
 
         // ISO 直烧只能在空白盘上（追加会话无法直接合并现成镜像）。
-        if (IsIsoBurn && SelectedDevice.State != DiscState.Blank)
-            return "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。";
+        if (IsIsoBurn && SelectedDevice.State is not (DiscState.Blank or DiscState.Rewritable))
+            return "ISO 镜像只能写入空白光盘或可重写光盘。如需追加，请先把镜像内容解压出来再作为文件添加。";
 
         long need = TotalFilesBytes;
-        long available = SelectedDevice.State == DiscState.Blank
+        long available = SelectedDevice.State is DiscState.Blank or DiscState.Rewritable
             ? SelectedDevice.CapacityBytes
             : SelectedDevice.FreeBytes;
         if (available > 0 && need > available)
@@ -1170,7 +1193,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             Device = SelectedDevice,
             Files = Files.ToList(),
-            NeedsFormat = SelectedDevice.State is DiscState.Blank or DiscState.NeedsFormat,
+            NeedsFormat = SelectedDevice.State is DiscState.NeedsFormat,
             EjectAfterWrite = EjectAfterWrite,
             VolumeLabel = VolumeLabel,
             Speed = SelectedSpeedValue,

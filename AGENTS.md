@@ -1,0 +1,29 @@
+# AGENTS.md · 简单刻录
+
+给任何 AI 协作者的项目入口。
+
+## 恢复上下文（先做）
+
+新会话开始工作前，先读 [docs/AI对话记录/README.md](<docs/AI对话记录/README.md>)：
+项目现状、版本、遗留事项、四场战役（logo 设计 / mac 开发 / Linux 适配 / Windows 适配）的
+完整对话转录与核心结论都在那里。
+
+## 项目速览
+
+- 三端（macOS/Linux/Windows）光盘刻录：.NET 10 + Avalonia 12.1.2
+- 架构：共享 `IDiscService` + 平台服务类，无 `#if`，运行时判断；Windows 专属逻辑只在
+  `SimpleBurn/Services/WindowsDiscService.cs`、`WindowsImapi.cs`、`SimpleBurn/Native/WindowsCdRom.cs`
+- 硬约束：改动共享代码必须保护 mac/linux 行为（只做增量分支）
+
+## 常用命令
+
+```bash
+dotnet build -p:UsedAvaloniaProducts=          # 沙箱内必须加此参数
+dotnet test -p:UsedAvaloniaProducts=           # 基线 91/91
+NUGET_PACKAGES=/tmp/nuget-sb bash scripts/package-windows.sh   # Windows 打包
+```
+
+## 存档惯例
+
+阶段性工作结束时，把完整对话整理进 `docs/AI对话记录/`（给 AI 恢复上下文用，不是给人看的），
+规则见 [docs/AI协作惯例.md](<docs/AI协作惯例.md>)，随 git 提交。
