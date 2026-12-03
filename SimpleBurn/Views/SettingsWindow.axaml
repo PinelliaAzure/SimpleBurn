@@ -49,7 +49,7 @@
                     <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="11.5" FontWeight="Medium"
                                Margin="0,7,0,0" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Row="2" Text="{Binding Desc}" Classes="caption" FontSize="9"
-                               Margin="0,2,0,0" TextWrapping="Wrap" MaxLines="2"
+                               Margin="0,2,0,0" TextWrapping="NoWrap" MaxLines="1"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Top" />
                   </Grid>
                 </Button>
