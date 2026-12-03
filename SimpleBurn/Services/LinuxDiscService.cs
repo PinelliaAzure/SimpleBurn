@@ -580,6 +580,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 progress.Report(Stage(95, "校验", "重新读取盘片状态", total, total, sw));
                 // growisofs 收尾时会关托盘/让内核重新识别盘片，立刻读会拿到 EIO/ENOMEDIUM；
                 // 先等设备稳定，避免把“暂时读不到”误判成写入失败。
+                await TryCloseTrayAsync(device).ConfigureAwait(false);
                 bool readable = WaitForDeviceReadable(device);
                 if (!readable)
                     AppLogger.Info("校验提示：写入后设备暂时不可读，先跳过盘片状态比对。");
@@ -610,22 +611,48 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         {
             // 只有真正写完才弹盘：失败时留在驱动器里，不要边报错边把盘送出来。
             if (completed && request.EjectAfterWrite && !isoDirect)
+            {
+                AppLogger.Info("写入完成，弹出光盘。");
                 await RunAsync(ResolveTool("eject", "/usr/bin/eject", "/bin/eject"),
                     new[] { device }, CancellationToken.None, ignoreFailure: true).ConfigureAwait(false);
+            }
+            else if (!completed)
+            {
+                AppLogger.Info("写入未完成，保留盘片（不弹出）。");
+            }
             TryDeleteDirectory(tempRoot);
         }
     }
 
-    /// <summary>等设备恢复可读（growisofs 关托盘后内核要几秒重新识别盘片）。</summary>
-    private static bool WaitForDeviceReadable(string device, int attempts = 12, int delayMs = 500)
+    /// <summary>
+    /// 等设备恢复可读。growisofs 收尾会关闭/重载托盘并让内核重新识别盘片，
+    /// 麒麟笔记本光驱实测要 10 秒以上，这里最多等 30 秒，每 5 秒记一次进度。
+    /// </summary>
+    private static bool WaitForDeviceReadable(string device, int attempts = 60, int delayMs = 500)
     {
         for (int i = 0; i < attempts; i++)
         {
             if (QueryMediaInfo(device) is not null || CanReadDevice(device))
+            {
+                if (i > 0)
+                    AppLogger.Info($"盘片已恢复可读（等待约 {i * delayMs / 1000.0:0.0} 秒）。");
                 return true;
+            }
+            if (i > 0 && i % 10 == 0)
+                AppLogger.Info($"等待盘片稳定：已等 {i * delayMs / 1000} 秒，设备仍不可读。");
             try { Thread.Sleep(delayMs); } catch { return false; }
         }
         return false;
+    }
+
+    /// <summary>growisofs 收尾时可能让托盘开合过，校验前确保托盘已关闭。</summary>
+    private async Task TryCloseTrayAsync(string device)
+    {
+        var ejectTool = ResolveTool("eject", "/usr/bin/eject", "/bin/eject");
+        var (exitCode, _) = await RunAsync(ejectTool, new[] { "-t", device },
+            CancellationToken.None, ignoreFailure: true).ConfigureAwait(false);
+        if (exitCode == 0)
+            AppLogger.Info("校验前：托盘已关闭（growisofs 收尾时开合过托盘）。");
     }
 
     private static bool CanReadDevice(string device)
