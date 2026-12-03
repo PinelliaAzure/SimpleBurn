@@ -600,7 +600,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 }
                 else
                 {
-                    VerifyWrittenSession(device, staging, writtenSessionStart, progress, sw, total, ct);
+                    if (VerifyWrittenSession(device, staging, writtenSessionStart, progress, sw, total, ct))
+                        await ReloadMediaAsync(device).ConfigureAwait(false);
                 }
             }
 
@@ -715,7 +716,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// 写后内容校验：先确认新会话的卷根是盘上的绝对 LBA（防止镜像缺少 -C 偏移导致挂载回退到旧会话），
     /// 再把 staging 里每个文件的 SHA-256 与盘上新会话逐条比对。
     /// </summary>
-    private void VerifyWrittenSession(string device, string staging, int sessionStart,
+    private bool VerifyWrittenSession(string device, string staging, int sessionStart,
         IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
     {
         var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -740,7 +741,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (expected.Count == 0)
         {
             AppLogger.Info("校验提示：没有可比对的文件，跳过内容校验。");
-            return;
+            return false;
         }
 
         // 提示点可能与实际落盘起点差几个扇区：先定位真实起点，结构性检查与校验都用它。
@@ -778,23 +779,48 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             AppLogger.Info($"校验提示：裸设备校验不可用（{ex.Message}），改用 xorriso 抽取校验。");
             if (VerifyViaXorrisoAsync(device, sessionStart, expected, progress, sw, total, ct)
                 .GetAwaiter().GetResult())
-                return;
+                return true; // 内核看不到新会话的字节（读返回 0），需要重新装入后才能浏览
 
             AppLogger.Info("校验提示：写入已完成，但盘片暂时不可读，跳过内容校验。");
             progress.Report(Stage(99, "校验", "写入已完成（设备暂时不可读，跳过比对）", total, total, sw));
-            return;
+            return false;
         }
         if (result.Passed)
         {
             AppLogger.Info($"校验通过：{result.Matched} 个文件 SHA-256 一致。");
             progress.Report(Stage(99, "校验", $"{result.Matched} 个文件 SHA-256 一致", total, total, sw));
-            return;
+            return false;
         }
 
         string detail = string.Join("；", result.Failures.Take(5));
         throw new InvalidOperationException(
             $"写入后校验失败（一致 {result.Matched}，不一致 {result.Mismatched}，缺失 {result.Missing}）："
             + $"{detail}。数据可能已写入但内容不一致，请重新导出核对或换盘。");
+    }
+
+    /// <summary>
+    /// 重新装入光盘（开仓 + 关仓），让内核丢弃缓存的光盘容量。
+    /// growisofs 关会话后内核仍按"上一次识别的盘面"算可读范围，读到新会话区直接返回 0 字节，
+    /// 会话列表里刚写的那个会话就只剩 TOC 空壳（0 个文件）；实测开仓关仓一次即可恢复。
+    /// </summary>
+    private async Task ReloadMediaAsync(string device)
+    {
+        try
+        {
+            string eject = ResolveTool("eject", "/usr/bin/eject", "/bin/eject");
+            AppLogger.Info("刷新光盘状态：重新装入光盘（开仓 + 关仓），让系统识别新写入的会话。");
+            await RunAsync(eject, new[] { device }, CancellationToken.None, ignoreFailure: true)
+                .ConfigureAwait(false);
+            await Task.Delay(800).ConfigureAwait(false);
+            await RunAsync(eject, new[] { "-t", device }, CancellationToken.None, ignoreFailure: true)
+                .ConfigureAwait(false);
+            await Task.Delay(1200).ConfigureAwait(false);
+            AppLogger.Info("光盘已重新装入。");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"刷新光盘状态失败（{ex.Message}），可手动取出再放入光盘。");
+        }
     }
 
     /// <summary>
