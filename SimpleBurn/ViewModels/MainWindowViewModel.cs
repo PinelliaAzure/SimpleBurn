@@ -275,7 +275,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private static string StageWordFor(string stage) => stage switch
     {
         "整理文件" or "整合文件" or "准备文件" => "准备文件中",
-        "准备刻录" => "读盘中",
+        "准备刻录" => "准备刻录",
         "刻录光盘" or "写入光盘" => "刻录中",
         "校验光盘" => "校验中",
         "收尾" or "整理光盘" => "收尾中",
@@ -1106,7 +1106,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 StatusTitle = "光盘已关闭";
                 StatusDetail = PlatformHelper.IsMacOS
                     ? "这张光盘已经封盘，无法继续追加；请换一张空白 DVD-R 或可擦写盘"
-                    : "需要 DVD-RW / DVD+RW / DVD-RAM 这类可擦写介质";
+                    : "需要 DVD-RW / DVD+RW / DVD-RAM 这类可擦写介质（整盘重写，旧文件保留）";
                 StatusTone = "Warning";
                 break;
             default:

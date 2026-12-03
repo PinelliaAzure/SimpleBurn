@@ -281,7 +281,7 @@ internal static class MacGrowisofsDriver
             : BuildFirstSessionArguments(rawDevice, volumeLabel, stagingDirectory, speed);
         long stagingBytes = DirectorySize(stagingDirectory);
         return RunGrowisofsAsync(rawDevice, args, stagingBytes, append ? "追加会话" : "首个会话",
-            progress, logLine, overall, ct);
+            progress, logLine, overall, ct, fromImage: false, keepsAppendable: true, readsOldSessions: append);
     }
 
     /// <summary>独立会话：先用 mkisofs 生成只含本次文件的镜像（不合并旧会话）。</summary>
@@ -457,19 +457,22 @@ internal static class MacGrowisofsDriver
     internal static Task BurnImageAsync(
         string rawDevice, string isoPath, int speed,
         IProgress<WriteProgress>? progress, Action<string> logLine,
-        Stopwatch overall, CancellationToken ct)
+        Stopwatch overall, CancellationToken ct,
+        string what = "ISO 镜像", bool keepsAppendable = true)
     {
         long imageBytes = 0;
         try { imageBytes = new FileInfo(isoPath).Length; } catch { /* ignore */ }
         return RunGrowisofsAsync(rawDevice, BuildIsoBurnArguments(rawDevice, isoPath, speed),
-            imageBytes, "ISO 镜像", progress, logLine, overall, ct);
+            imageBytes, what, progress, logLine, overall, ct,
+            fromImage: true, keepsAppendable: keepsAppendable, readsOldSessions: false);
     }
 
     /// <summary>启动 growisofs 并推进进度（按数据量估算时长，40%–97%）。</summary>
     private static async Task RunGrowisofsAsync(
         string rawDevice, IReadOnlyList<string> args, long bytes, string what,
         IProgress<WriteProgress>? progress, Action<string> logLine,
-        Stopwatch overall, CancellationToken ct, bool fromImage = false)
+        Stopwatch overall, CancellationToken ct, bool fromImage = false,
+        bool keepsAppendable = true, bool readsOldSessions = false)
     {
         string growisofs = ResolveTool(GrowisofsTool);
         string mkisofs = ResolveTool(MkisofsTool);
@@ -501,7 +504,8 @@ internal static class MacGrowisofsDriver
             foreach (string a in args) psi.ArgumentList.Add(a);
             psi.Environment["MKISOFS"] = wrapper;
 
-            logLine($"开始写入{what}（growisofs {rawDevice}，光盘保持可追加）。");
+            string appendState = keepsAppendable ? "光盘保持可追加" : "本次写入后不可再追加会话";
+            logLine($"开始写入{what}（growisofs {rawDevice}，{appendState}）。");
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 growisofs。");
             var outTask = p.StandardOutput.ReadToEndAsync(ct);
             using var killReg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { /* ignore */ } });
@@ -512,9 +516,11 @@ internal static class MacGrowisofsDriver
             var progressRx = new System.Text.RegularExpressions.Regex(@"(\d+)\*2KiB");
             var percentRx = new System.Text.RegularExpressions.Regex(@"\((\d+(?:\.\d+)?)%\)");
             string stageText = "准备刻录";
-            string waitingDetail = fromImage
-                ? "生成镜像并准备写入（不读取盘上旧会话）"
-                : "读取盘上已有会话并生成镜像";
+            string waitingDetail = readsOldSessions
+                ? "读取盘上已有会话并生成镜像"
+                : fromImage
+                    ? "生成镜像并准备写入（不读取盘上旧会话）"
+                    : "初始化光盘并准备写入";
             string lastLine = string.Empty;
             long lastBlocks = -1;
             int lastPct = 45;
@@ -609,7 +615,7 @@ internal static class MacGrowisofsDriver
                 if (detail.Length > 1500) detail = detail[^1500..];
                 throw new InvalidOperationException($"刻录失败（growisofs 退出码 {p.ExitCode}）：{detail}。设备诊断：{probe}");
             }
-            logLine($"growisofs 刻录完成（{what}已写入，光盘保持可追加）。");
+            logLine($"growisofs 刻录完成（{what}已写入，{appendState}）。");
         }
         finally
         {

@@ -113,6 +113,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         var sw = Stopwatch.StartNew();
         bool appended = false;
         bool succeeded = false;
+        bool rewriting = false;
+        bool keepsAppendable = true;
         int sessionsBefore = 0;
 
         try
@@ -128,14 +130,15 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             //    不再调用 dvd+rw-mediainfo：它需要独占裸设备，在挂载态直接失败，
             //    且实测会把 /dev/rdisk 节点搞丢（随后 growisofs 打开就 ENOENT）。
             sessionsBefore = Math.Max(0, request.Device.Sessions);
-            bool rewriting = request.Device.State == DiscState.Rewritable;
+            rewriting = request.Device.State == DiscState.Rewritable;
+            keepsAppendable = !rewriting && !MediaSemantics.IsRewritable(request.Device.MediaType);
             bool discHasData = sessionsBefore > 0 || request.Device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable or DiscState.Rewritable;
             bool discAppendable = request.Device.State == DiscState.ReadyUdf201;
             AppLogger.Info($"刻录判定：sessions={sessionsBefore} hasData={discHasData} appendable={discAppendable} rewritable={rewriting}");
             appended = !isIsoBurn && discHasData && discAppendable && !request.NeedsFormat;
             if (discHasData && !discAppendable && !request.NeedsFormat && !rewriting)
             {
-                throw new InvalidOperationException("这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
+                throw new InvalidOperationException("这张光盘已经关闭（不可追加）。请换一张 DVD-R（可多次追加），或 DVD+RW（可整盘重写）。");
             }
             if (isIsoBurn && discHasData)
             {
@@ -152,7 +155,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 bool isPlusRw = request.Device.MediaType.Contains("+RW", StringComparison.OrdinalIgnoreCase);
                 if (isPlusRw)
                 {
-                    AppLogger.Info("DVD+RW：跳过擦除，交由 growisofs 首次写入时重新初始化。");
+                    AppLogger.Info("DVD+RW：跳过 drutil 擦除（该操作会强制弹盘），改由后续写入整盘重建。");
                 }
                 else
                 {
@@ -190,7 +193,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 {
                     staged += n;
                     int pct = total > 0 ? 6 + (int)Math.Clamp(28L * staged / total, 0, 28) : 34;
-                    progress.Report(Stage(pct, "整理文件", $"已整理 {staged / 1024 / 1024} MB", staged, total, sw));
+                    progress.Report(Stage(pct, "整理文件", $"已整理 {FormatSize(staged)}", staged, total, sw));
                 }, ct);
 
                 (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct).ConfigureAwait(false);
@@ -205,7 +208,12 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
 
                 // 6a. 独立会话：本地生成只含本次文件的镜像，不读旧会话。
                 string isoPath = Path.Combine(tempRoot, "session.iso");
-                progress.Report(Stage(40, "生成镜像", "打包本次文件（不读取盘上旧内容）", total, total, sw));
+                string isoDetail = rewriting
+                    ? "打包旧文件与本次新文件（整盘重写）"
+                    : appended
+                        ? "打包本次新增文件（不读取盘上旧内容）"
+                        : "打包本次文件（不读取盘上旧内容）";
+                progress.Report(Stage(40, "生成镜像", isoDetail, total, total, sw));
                 await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
                         line => AppLogger.Info(line), ct)
                     .ConfigureAwait(false);
@@ -220,10 +228,16 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct, attempts: 480).ConfigureAwait(false);
                 }
 
-                progress.Report(Stage(45, "刻录光盘", appended ? "追加新会话" : "写入首个会话", 0, total, sw));
+                string burnDetail = rewriting
+                    ? "整盘重写（旧文件 + 本次文件）"
+                    : appended
+                        ? "追加新会话"
+                        : "写入首个会话";
+                progress.Report(Stage(45, "刻录光盘", burnDetail, 0, total, sw));
                 if (!appended)
                 {
-                    await BurnIndependentWithRetryAsync(block, raw, isoPath, false, null, progress, sw, ct, request.Speed)
+                    await BurnIndependentWithRetryAsync(block, raw, isoPath, false, null, progress, sw, ct, request.Speed,
+                            firstSessionWhat: rewriting ? "整盘重写" : "首个会话", keepsAppendable: keepsAppendable)
                         .ConfigureAwait(false);
                 }
                 else
@@ -360,9 +374,14 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             try { Directory.Delete(tempRoot, true); } catch { /* ignore */ }
         }
 
-        progress.Report(Stage(100, "完成",
-            appended ? "已追加新会话，可继续追加或取出光盘" : "写入完成，可继续追加或取出光盘",
-            total, total, sw));
+        string doneDetail = rewriting
+            ? "整盘重写完成，旧文件已保留"
+            : appended
+                ? "已追加新会话，可继续追加或取出光盘"
+                : keepsAppendable
+                    ? "写入完成，可继续追加或取出光盘"
+                    : "写入完成，可取出光盘（这张盘下次写入会整盘重写）";
+        progress.Report(Stage(100, "完成", doneDetail, total, total, sw));
     }
 
     /// <summary>
@@ -372,7 +391,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
     /// <summary>独立会话重试：镜像只生成一次，失败时重新卸载并重试 growisofs。</summary>
     private async Task BurnIndependentWithRetryAsync(
         string block, string raw, string isoPath, bool appended, string? cparm,
-        IProgress<WriteProgress> progress, Stopwatch overall, CancellationToken ct, int speed)
+        IProgress<WriteProgress> progress, Stopwatch overall, CancellationToken ct, int speed,
+        string firstSessionWhat = "首个会话", bool keepsAppendable = true)
     {
         const int maxAttempts = 3;
         for (int attempt = 1; ; attempt++)
@@ -387,7 +407,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                             line => AppLogger.Info(line), overall, ct).ConfigureAwait(false);
                 else
                     await MacGrowisofsDriver.BurnImageAsync(raw, isoPath, speed, progress,
-                            line => AppLogger.Info(line), overall, ct).ConfigureAwait(false);
+                            line => AppLogger.Info(line), overall, ct,
+                            what: appended ? "独立会话" : firstSessionWhat,
+                            keepsAppendable: appended || keepsAppendable).ConfigureAwait(false);
                 return;
             }
             catch (Exception ex) when (attempt < maxAttempts && IsTransientBurnError(ex.Message))
@@ -437,6 +459,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
     /// 这些进程在光驱被 growisofs 占用时会进入不可中断的 U 状态（卡在内核 SCSI 读上），
     /// 而它们持有的设备句柄会让 growisofs 申请独占访问失败（ObtainExclusiveAccess 0xe00002d5）。
     /// </summary>
+    private static string FormatSize(long bytes) =>
+        bytes >= 1024L * 1024 ? $"{bytes / 1024.0 / 1024.0:0.0} MB" : $"{bytes / 1024.0:0.0} KB";
+
     /// <summary>
     /// 把可擦写盘上最后一个会话的文件读回 staging 目录（整盘重写前调用）。
     /// DVD+RW 只有单会话；DVD-RW 关闭后可能有多会话，取最后一个会话即包含全部可见文件。
