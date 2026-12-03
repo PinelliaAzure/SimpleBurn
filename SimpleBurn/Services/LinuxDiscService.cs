@@ -639,10 +639,39 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 return true;
             }
             if (i > 0 && i % 10 == 0)
+            {
                 AppLogger.Info($"等待盘片稳定：已等 {i * delayMs / 1000} 秒，设备仍不可读。");
+                try
+                {
+                    string mi = ResolveTool("dvd+rw-mediainfo", "/usr/bin/dvd+rw-mediainfo");
+                    var (code, output) = RunCapture(mi, device);
+                    AppLogger.Info($"等待盘片稳定：mediainfo 退出码={code} 输出={Head(output)}");
+                }
+                catch (Exception ex) { AppLogger.Info($"等待盘片稳定：mediainfo 调用失败（{ex.Message}）"); }
+                AppLogger.Info($"等待盘片稳定：设备直接读取失败（{DescribeReadError(device)}）");
+            }
             try { Thread.Sleep(delayMs); } catch { return false; }
         }
         return false;
+    }
+
+    private static string Head(string text)
+    {
+        string line = (text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return line.Length <= 240 ? line : line[..240] + "…";
+    }
+
+    private static string DescribeReadError(string device)
+    {
+        try
+        {
+            using var stream = new FileStream(device, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite, 4096);
+            var buffer = new byte[2048];
+            int n = stream.Read(buffer, 0, buffer.Length);
+            return $"读了 {n} 字节";
+        }
+        catch (Exception ex) { return $"{ex.GetType().Name}: {ex.Message}"; }
     }
 
     /// <summary>growisofs 收尾时可能让托盘开合过，校验前确保托盘已关闭。</summary>
@@ -686,7 +715,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// 写后内容校验：先确认新会话的卷根是盘上的绝对 LBA（防止镜像缺少 -C 偏移导致挂载回退到旧会话），
     /// 再把 staging 里每个文件的 SHA-256 与盘上新会话逐条比对。
     /// </summary>
-    private static void VerifyWrittenSession(string device, string staging, int sessionStart,
+    private void VerifyWrittenSession(string device, string staging, int sessionStart,
         IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
     {
         var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -741,9 +770,14 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 设备暂时不可读（托盘刚回位、内核还在识别盘片）不算写入失败：
-            // growisofs 已退出 0 且会话数已核对，内容校验留待用户再次读取或重插盘。
-            AppLogger.Info($"校验提示：写入已完成，但盘片暂时不可读，跳过内容校验（{ex.Message}）。");
+            // 裸设备读不到时，改用内核 ISO9660 驱动按 sbsector 挂载新会话再比对：
+            // 驱动内部有重试，比直接 open(/dev/sr0) 稳得多。
+            AppLogger.Info($"校验提示：裸设备暂不可读（{ex.Message}），改用挂载方式校验。");
+            if (VerifyViaMountAsync(device, sessionStart, expected, progress, sw, total, ct)
+                .GetAwaiter().GetResult())
+                return;
+
+            AppLogger.Info("校验提示：写入已完成，但盘片暂时不可读，跳过内容校验。");
             progress.Report(Stage(99, "校验", "写入已完成（设备暂时不可读，跳过比对）", total, total, sw));
             return;
         }
@@ -758,6 +792,84 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         throw new InvalidOperationException(
             $"写入后校验失败（一致 {result.Matched}，不一致 {result.Mismatched}，缺失 {result.Missing}）："
             + $"{detail}。数据可能已写入但内容不一致，请重新导出核对或换盘。");
+    }
+
+    /// <summary>
+    /// 挂载新会话（sbsector=会话起点）后逐文件比对 SHA-256。
+    /// 用于裸设备直接读取失败（EIO/ENOMEDIUM）时；返回 false 表示无法完成校验。
+    /// </summary>
+    private async Task<bool> VerifyViaMountAsync(string device, int sessionStart,
+        Dictionary<string, string> expected, IProgress<WriteProgress> progress,
+        Stopwatch sw, long total, CancellationToken ct)
+    {
+        string mnt = Path.Combine("/mnt", "simpleburn_verify_" + Guid.NewGuid().ToString("N")[..8]);
+        var mount = ResolveTool("mount", "/bin/mount", "/usr/bin/mount");
+        var umount = ResolveTool("umount", "/bin/umount", "/usr/bin/umount");
+        try
+        {
+            TryUnmountDevice(device);
+            Directory.CreateDirectory(mnt);
+            var (code, output) = await RunAsync(mount,
+                new[] { "-t", "iso9660", "-o", $"ro,sbsector={sessionStart}", device, mnt }, ct)
+                .ConfigureAwait(false);
+            if (code != 0)
+            {
+                AppLogger.Info($"校验提示：挂载新会话失败（{Head(output)}）。");
+                return false;
+            }
+
+            try
+            {
+                progress.Report(Stage(96, "校验", $"挂载后比对 {expected.Count} 个文件", 0, total, sw));
+                int matched = 0, mismatched = 0, missing = 0;
+                foreach (var (rel, hash) in expected)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string path = Path.Combine(mnt, rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(path))
+                    {
+                        missing++;
+                        AppLogger.Info($"校验失败：缺少文件 {rel}");
+                        continue;
+                    }
+                    using var stream = File.OpenRead(path);
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    string actual = Convert.ToHexString(sha.ComputeHash(stream));
+                    if (string.Equals(actual, hash, StringComparison.OrdinalIgnoreCase)) matched++;
+                    else
+                    {
+                        mismatched++;
+                        AppLogger.Info($"校验失败：内容不一致 {rel}");
+                    }
+                }
+
+                if (mismatched == 0 && missing == 0)
+                {
+                    AppLogger.Info($"校验通过（挂载方式）：{matched} 个文件 SHA-256 一致。");
+                    progress.Report(Stage(99, "校验", $"{matched} 个文件 SHA-256 一致", total, total, sw));
+                    return true;
+                }
+
+                throw new InvalidOperationException(
+                    $"写入后校验失败（一致 {matched}，不一致 {mismatched}，缺失 {missing}）："
+                    + "挂载后比对未通过，数据可能与源不一致，请重新导出核对或换盘。");
+            }
+            finally
+            {
+                await RunAsync(umount, new[] { mnt }, CancellationToken.None, ignoreFailure: true)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (InvalidOperationException) { throw; }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"校验提示：挂载校验失败（{ex.Message}）。");
+            return false;
+        }
+        finally
+        {
+            TryDeleteDirectory(mnt);
+        }
     }
 
     /// <summary>在 staging 根目录生成 SHA256SUMS.txt（相对路径，sha256sum 兼容格式）。</summary>
