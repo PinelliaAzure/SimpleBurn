@@ -19,6 +19,9 @@ public sealed class WriteRequest
     /// <summary>刻录速度倍数（0 = 自动，由光驱决定）。</summary>
     public int Speed { get; init; }
 
+    /// <summary>可重写盘整盘重写时，是否保留盘上旧文件（默认保留，合并进新会话）。</summary>
+    public bool KeepExistingOnRewrite { get; init; } = true;
+
     /// <summary>写完后重新读盘校验会话状态。</summary>
     public bool VerifyAfterWrite { get; init; }
 

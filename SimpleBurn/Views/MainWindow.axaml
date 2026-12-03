@@ -92,6 +92,8 @@
                 <StackPanel Spacing="4">
                   <CheckBox Content="SHA-256 清单" IsChecked="{Binding WriteSha256, Mode=TwoWay}" />
                   <CheckBox Content="写后校验" IsChecked="{Binding VerifyAfterWrite, Mode=TwoWay}" />
+              <CheckBox Content="保留旧文件（整盘重写）" IsChecked="{Binding KeepExistingOnRewrite, Mode=TwoWay}"
+                        IsVisible="{Binding CanChooseRewriteMode, Mode=OneWay}" />
                   <CheckBox Content="写完后弹出光盘" IsChecked="{Binding EjectAfterWrite, Mode=TwoWay}" />
                 </StackPanel>
               </StackPanel>

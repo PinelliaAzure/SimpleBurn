@@ -179,11 +179,15 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             else
             {
                 // 4a. 可擦写盘整盘重写：先把盘上现存会话读回 staging，旧文件才能保留。
-                if (rewriting)
+                if (rewriting && request.KeepExistingOnRewrite)
                 {
                     progress.Report(Stage(4, "读取旧文件", "读出盘上现有会话（整盘重写，旧文件保留）", 0, total, sw));
                     string readResult = ReadExistingSessionInto(raw, staging);
                     AppLogger.Info($"整盘重写：{readResult}");
+                }
+                else if (rewriting)
+                {
+                    AppLogger.Info("整盘重写：按选项清空旧文件，只写本次文件（旧内容将被擦除）。");
                 }
 
                 // 4. 整理文件到临时目录。
@@ -209,7 +213,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 // 6a. 独立会话：本地生成只含本次文件的镜像，不读旧会话。
                 string isoPath = Path.Combine(tempRoot, "session.iso");
                 string isoDetail = rewriting
-                    ? "打包旧文件与本次新文件（整盘重写）"
+                    ? request.KeepExistingOnRewrite
+                        ? "打包旧文件与本次新文件（整盘重写）"
+                        : "只打包本次文件（整盘重写，不保留旧文件）"
                     : appended
                         ? "打包本次新增文件（独立会话）"
                         : "打包本次文件";
@@ -220,12 +226,22 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
 
                 if (rewriting)
                 {
-                    // DVD+RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），
-                    // 必须先擦除；macOS 的 drutil erase 完成后会强制弹出介质。
-                    progress.Report(Stage(43, "擦除光盘", "清除旧数据（完成后光盘会自动弹出）", total, total, sw));
-                    await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
-                    progress.Report(Stage(44, "等待光盘", "请把光盘重新放入光驱，放入后会自动继续…", total, total, sw));
-                    (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct, attempts: 480).ConfigureAwait(false);
+                    // DVD+RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），必须先擦除。
+                    // 优先用 cdrecord 原地擦除（不会弹盘）；不可用时退回 drutil（会弹盘并等待塞回）。
+                    progress.Report(Stage(43, "擦除光盘", "清除旧数据（原地擦除，光盘不会弹出）", total, total, sw));
+                    bool erasedInPlace = await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
+                    if (erasedInPlace)
+                    {
+                        AppLogger.Info("原地擦除完成：光盘已清空，直接继续刻录。");
+                        progress.Report(Stage(43, "擦除完成", "光盘已清空，继续写入", total, total, sw));
+                    }
+                    else
+                    {
+                        progress.Report(Stage(43, "擦除光盘", "清除旧数据（drutil 擦除，完成后光盘会自动弹出）", total, total, sw));
+                        await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
+                        progress.Report(Stage(44, "等待光盘", "请把光盘重新放入光驱，放入后会自动继续…", total, total, sw));
+                        (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct, attempts: 480).ConfigureAwait(false);
+                    }
                 }
 
                 string burnDetail = rewriting
@@ -375,13 +391,53 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         }
 
         string doneDetail = rewriting
-            ? "整盘重写完成，旧文件已保留"
+            ? request.KeepExistingOnRewrite
+                ? "整盘重写完成，旧文件已保留"
+                : "整盘重写完成，旧文件已清除"
             : appended
                 ? "已追加新会话，可继续追加或取出光盘"
                 : keepsAppendable
                     ? "写入完成，可继续追加或取出光盘"
                     : "写入完成，可取出光盘（这张盘下次写入会整盘重写）";
         progress.Report(Stage(100, "完成", doneDetail, total, total, sw));
+    }
+
+    /// <summary>
+    /// 原地擦除可重写盘：cdrecord 的 blank=fast 走 MMC BLANK，完成后不会弹出介质。
+    /// 找不到 cdrecord 或擦除失败时返回 false，由调用方退回 drutil（会弹盘）。
+    /// </summary>
+    private async Task<bool> TryEraseInPlaceAsync(string block, TimeSpan timeout, CancellationToken ct)
+    {
+        string? cdrecord = null;
+        foreach (var candidate in new[] { "/opt/homebrew/bin/cdrecord", "/usr/local/bin/cdrecord", "/opt/local/bin/cdrecord" })
+        {
+            if (File.Exists(candidate)) { cdrecord = candidate; break; }
+        }
+        if (cdrecord is null)
+        {
+            AppLogger.Info("未找到 cdrecord，退回 drutil 擦除（会弹出光盘）。");
+            return false;
+        }
+
+        // 卷还挂着时 cdrecord 拿不到独占访问，先卸载。
+        RunList(DiskUtil, $"unmountDisk {block}");
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout);
+            var (code, output) = await RunAsync(cdrecord,
+                new[] { "-v", "dev=IODVDServices/0", "blank=fast", "gracetime=0" },
+                cts.Token, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+            AppLogger.Info($"cdrecord 原地擦除退出码：{code}");
+            if (code != 0 && !string.IsNullOrWhiteSpace(output))
+                AppLogger.Info($"cdrecord 擦除输出：{output.Trim()}");
+            return code == 0;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            AppLogger.Info("cdrecord 原地擦除超时，退回 drutil 擦除（会弹出光盘）。");
+            return false;
+        }
     }
 
     /// <summary>
@@ -471,7 +527,9 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         var media = MacGrowisofsDriver.QueryMediaState(raw);
         if (media is null || media.TrackStarts.Count == 0)
         {
-            return "未读到轨道信息，按单会话（LBA 0）读取。";
+            int fallbackCount = IsoSessionReader.ExportVolume(raw, 0, staging,
+                log: line => AppLogger.Info(line));
+            return $"未读到轨道信息，按单会话（LBA 0）读回（{fallbackCount} 个文件）。";
         }
 
         var sessions = IsoSessionReader.ReadSessions(raw, media.TrackStarts, media.LastRecordedExtent);

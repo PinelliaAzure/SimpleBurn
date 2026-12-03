@@ -119,6 +119,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         set => Set(ref _verifyAfterWrite, value);
     }
 
+    private bool _keepExistingOnRewrite = true;
+    /// <summary>可重写盘整盘重写时保留旧文件（默认 true）。</summary>
+    public bool KeepExistingOnRewrite
+    {
+        get => _keepExistingOnRewrite;
+        set
+        {
+            if (Set(ref _keepExistingOnRewrite, value))
+            {
+                Raise(nameof(PlanDetail));
+                Raise(nameof(PlanTitle));
+            }
+        }
+    }
+
+    /// <summary>只有可重写介质（DVD±RW/DVD-RAM）才显示“是否保留旧文件”。</summary>
+    public bool CanChooseRewriteMode => SelectedDevice?.State == DiscState.Rewritable;
+
     private bool _isBusy;
     public bool IsBusy
     {
@@ -896,7 +914,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             if (device.State == DiscState.NotRewritable)
                 return $"{media} · 已用 {FormatBytes(device.UsedBytes)} · 请换一张空白 DVD-R 或可擦写盘";
             if (device.State == DiscState.Rewritable)
-                return $"{media} · 整盘重写 · 旧文件先读回再合并（本盘已用 {FormatBytes(device.UsedBytes)}）";
+            {
+                string mode = KeepExistingOnRewrite
+                    ? "旧文件先读回再合并"
+                    : "只写本次文件，旧文件将被清除";
+                return $"{media} · 整盘重写 · {mode}（本盘已用 {FormatBytes(device.UsedBytes)}）";
+            }
             if (IsIsoBurn)
             {
                 string hint = device.State == DiscState.Blank
@@ -1051,6 +1074,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         Raise(nameof(IsPlanVisible));
         Raise(nameof(PlanTitle));
         Raise(nameof(PlanDetail));
+        Raise(nameof(CanChooseRewriteMode));
         Raise(nameof(PlanTone));
         Raise(nameof(IsOptionsVisible));
     }
@@ -1199,6 +1223,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             Speed = SelectedSpeedValue,
             VerifyAfterWrite = VerifyAfterWrite,
             WriteSha256Manifest = WriteSha256,
+            KeepExistingOnRewrite = KeepExistingOnRewrite,
             IsoImagePath = IsoImagePath
         };
 
