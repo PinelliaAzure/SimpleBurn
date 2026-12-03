@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=简单刻录
+Name[en]=SimpleBurn
+GenericName=多会话光盘刻录
+Comment=三端可读的多会话光盘，独立会话、按会话导出
+Exec=/usr/bin/simpleburn
+Icon=simpleburn
+Terminal=false
+Categories=Utility;DiscBurning;
+StartupWMClass=SimpleBurn
+Keywords=cd;dvd;burn;disc;iso;

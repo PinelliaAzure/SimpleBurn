@@ -71,7 +71,8 @@ GUI **始终以普通用户身份运行**，文件选择、拖拽与系统面板
 ## 平台与打包
 
 - macOS：`scripts/package-dmg.sh --rid osx-arm64`（本机 Apple Silicon）
-- Linux（麒麟）：`scripts/package-linux.sh --rid linux-arm64`（飞腾 D2000）
+- Linux（麒麟）：`scripts/package-linux.sh linux-arm64`（飞腾 D2000，出 tar.gz）
+- Linux 安装包：`scripts/package-deb.sh`（复用上面的构建，出 `dist/simpleburn_<版本>_arm64.deb`，装到 `/opt/simpleburn`）
 
 三端均为自包含发布，目标机无需安装 .NET。Linux 包的 `tools/` 目录会尽量带上 `mkudffs`、`udfinfo`（udftools）与 `dvd+rw-format`（dvd+rw-tools），内网机器缺包也能用。
 
@@ -81,10 +82,11 @@ GUI **始终以普通用户身份运行**，文件选择、拖拽与系统面板
 
 ## 已知约束
 
-- 只支持可擦写介质（DVD-RW / DVD+RW / DVD-RAM / BD-RE），一次性盘会被拒绝
-- DVD-RW 做包写入需处于 Restricted Overwrite 模式；本工具在 Linux 上自动调用 `dvd+rw-format` 切换
+- 一次性介质（DVD-R / DVD+R）走 ISO9660 多会话：首会话 `growisofs -Z`，追加 `-C 0,<新会话起点>` 重建镜像后 `-M`；macOS / 麒麟 / Windows 都能读到全部会话
+- UDF 包写入只支持可擦写介质（DVD-RW / DVD+RW / DVD-RAM / BD-RE）；DVD-RW 需处于 Restricted Overwrite 模式，Linux 上自动调用 `dvd+rw-format` 切换
+- 麒麟端读盘在 growisofs 关会话后内核容量不刷新，写后校验与会话目录改用 xorriso（`-load sbsector` / `-find / -exec lsdl`）
 - macOS 的 `mount_udf` 官方只承诺块设备 / DVD-RW / DVD+RW 可写；DVD-RAM / BD-RE 在 Mac 上可能只读（Apple udf 驱动未列入写支持清单），这几类盘请优先在麒麟或 Windows 上写
-- 本机无物理光驱，实际刻盘链路未实测；命令构造与状态判定已由 46 个单测覆盖
+- 命令构造与状态判定由 86 个单测覆盖；mac → 麒麟追加 → mac 读回已在真机（华为鲲鹏麒麟 V10）验证
 
 ## 版本
 
