@@ -810,7 +810,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             TryUnmountDevice(device);
             Directory.CreateDirectory(mnt);
             var (code, output) = await RunAsync(mount,
-                new[] { "-t", "iso9660", "-o", $"ro,sbsector={sessionStart}", device, mnt }, ct)
+                new[] { "-t", "iso9660", "-o", $"ro,sbsector={sessionStart}", device, mnt }, ct,
+                ignoreFailure: true)
                 .ConfigureAwait(false);
             if (code != 0)
             {

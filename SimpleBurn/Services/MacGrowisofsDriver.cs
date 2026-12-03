@@ -495,6 +495,9 @@ internal static class MacGrowisofsDriver
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            // growisofs 默认写完会把托盘弹出来（"reloading tray" 之后就是 eject），
+            // 导致我们随后的写后校验读不到盘（ENOMEDIUM）。交给应用自己控制弹盘时机。
+            psi.ArgumentList.Add("-use-the-force-luke=notray");
             foreach (string a in args) psi.ArgumentList.Add(a);
             psi.Environment["MKISOFS"] = wrapper;
 
