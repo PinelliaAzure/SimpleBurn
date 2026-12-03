@@ -743,6 +743,9 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             return;
         }
 
+        // 提示点可能与实际落盘起点差几个扇区：先定位真实起点，结构性检查与校验都用它。
+        sessionStart = IsoSessionReader.ResolveSessionStartLenient(device, sessionStart, AppLogger.Info);
+
         // 结构性检查：卷内 extent 必须是盘上的绝对 LBA。
         try
         {

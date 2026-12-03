@@ -180,6 +180,53 @@ public static class IsoSessionReader
         return written;
     }
 
+    /// <summary>
+    /// 在提示位置附近找真正的卷起点：growisofs 的 -C 提示与实际落盘起点可能差几个扇区
+    /// （实测差 16 扇区时提示点读不到 PVD，导致写后校验报"无法识别会话卷结构"）。
+    /// 返回提示点、提示点附近第一个能读出卷结构的位置；都不行时返回 null。
+    /// </summary>
+    public static int? FindVolumeStartNear(FileStream stream, int hint, int windowSectors = 256)
+    {
+        if (hint < 0) return null;
+        if (ReadVolume(stream, hint) is not null) return hint;
+        for (int offset = 1; offset <= windowSectors; offset++)
+        {
+            foreach (int candidate in new[] { hint - offset, hint + offset })
+            {
+                if (candidate < 0) continue;
+                try
+                {
+                    if (ReadVolume(stream, candidate) is not null) return candidate;
+                }
+                catch
+                {
+                    // 越界或读失败：继续试下一个候选。
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>打开设备并在提示点附近定位真实会话起点；完全定位不到时原样返回 hint。</summary>
+    public static int ResolveSessionStartLenient(string rawDevice, int hint, Action<string>? log = null)
+    {
+        try
+        {
+            using var stream = new FileStream(rawDevice, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                256 * 1024, FileOptions.None);
+            int? found = FindVolumeStartNear(stream, hint);
+            if (found is null) return hint;
+            if (found.Value != hint)
+                log?.Invoke($"会话起点修正：提示 {hint} 处读不到卷结构，实际定位到 {found.Value}"
+                    + $"（差 {found.Value - hint:+#;-#;0} 扇区）。");
+            return found.Value;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return hint;
+        }
+    }
+
     /// <summary>把盘上某个会话的文件哈希，与期望清单（相对路径 → 大写十六进制）逐条比对。</summary>
     public static VerificationResult VerifySession(string rawDevice, int sessionStart,
         IReadOnlyDictionary<string, string> expected, Action<string>? log = null)
@@ -199,11 +246,22 @@ public static class IsoSessionReader
         }
         using FileStream stream = opened
             ?? throw new FileNotFoundException($"光盘设备暂不可读：{rawDevice}");
-        var volume = ReadVolume(stream, sessionStart)
+        var volume = ReadVolume(stream, sessionStart);
+        if (volume is null)
+        {
+            int? found = FindVolumeStartNear(stream, sessionStart);
+            if (found is null)
+                throw new InvalidOperationException(
+                    $"无法识别新会话的卷结构，无法校验 SHA-256（会话起点 {sessionStart} 附近也没有有效卷描述符）。");
+            log?.Invoke($"会话起点修正：提示 {sessionStart} 处读不到卷结构，实际定位到 {found.Value}");
+            sessionStart = found.Value;
+            volume = ReadVolume(stream, sessionStart)
                      ?? throw new InvalidOperationException("无法识别新会话的卷结构，无法校验 SHA-256。");
-        int baseOffset = volume.RootLba < sessionStart ? sessionStart : 0;
+        }
+        var vol = volume.Value;
+        int baseOffset = vol.RootLba < sessionStart ? sessionStart : 0;
         var queue = new Queue<(int Lba, int Size, string Rel)>();
-        queue.Enqueue((volume.RootLba + baseOffset, Math.Max(volume.RootSize, SectorSize), string.Empty));
+        queue.Enqueue((vol.RootLba + baseOffset, Math.Max(vol.RootSize, SectorSize), string.Empty));
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failures = new List<string>();
         int matched = 0, mismatched = 0, checkedFiles = 0;
@@ -216,7 +274,7 @@ public static class IsoSessionReader
             try { data = ReadSectors(stream, lba, sectorCount); }
             catch { continue; }
 
-            foreach (var record in ParseDirectory(data, volume.Joliet))
+            foreach (var record in ParseDirectory(data, vol.Joliet))
             {
                 if (checkedFiles >= MaxFiles) break;
                 string name = Sanitize(record.Name);
