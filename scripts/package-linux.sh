@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 RID="${1:-linux-arm64}"
 VERSION=$(grep -o '<Version>[^<]*' SimpleBurn/SimpleBurn.csproj | head -1 | cut -d'>' -f2)
-OUT="dist/SimpleBurn-$VERSION-$RID"
+OUT="dist/linux/SimpleBurn-$VERSION-$RID"
 rm -rf "$OUT" && mkdir -p "$OUT"
 dotnet publish SimpleBurn/SimpleBurn.csproj -c Release -p:UsedAvaloniaProducts= -p:NuGetAudit=false -r "$RID" --self-contained true -o "$OUT/app"
 chmod +x "$OUT/app/SimpleBurn"
@@ -22,5 +22,5 @@ cat > "$OUT/README.txt" <<TXT
 先做环境探测（把输出发回）：
   ./linux-probe.sh
 TXT
-tar -czf "dist/SimpleBurn-$VERSION-$RID.tar.gz" -C dist "SimpleBurn-$VERSION-$RID"
-echo "LINUX_ARTIFACT=dist/SimpleBurn-$VERSION-$RID.tar.gz"
+mkdir -p dist/linux && tar -czf "dist/linux/SimpleBurn-$VERSION-$RID.tar.gz" -C dist/linux "SimpleBurn-$VERSION-$RID"
+echo "LINUX_ARTIFACT=dist/linux/SimpleBurn-$VERSION-$RID.tar.gz"

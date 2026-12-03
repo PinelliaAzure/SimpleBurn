@@ -7,8 +7,8 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(grep -o '<Version>[^<]*' SimpleBurn/SimpleBurn.csproj | head -1 | cut -d'>' -f2)
 RID=linux-arm64
-SRC="dist/SimpleBurn-$VERSION-$RID"
-DEB="dist/simpleburn_${VERSION}_arm64.deb"
+SRC="dist/linux/SimpleBurn-$VERSION-$RID"
+DEB="dist/linux/simpleburn_${VERSION}_arm64.deb"
 
 if [[ "${1:-}" == "--publish" || ! -x "$SRC/app/SimpleBurn" ]]; then
   ./scripts/package-linux.sh "$RID"

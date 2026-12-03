@@ -70,9 +70,11 @@ GUI **始终以普通用户身份运行**，文件选择、拖拽与系统面板
 
 ## 平台与打包
 
-- macOS：`scripts/package-dmg.sh --rid osx-arm64`（本机 Apple Silicon）
-- Linux（麒麟）：`scripts/package-linux.sh linux-arm64`（飞腾 D2000，出 tar.gz）
-- Linux 安装包：`scripts/package-deb.sh`（复用上面的构建，出 `dist/simpleburn_<版本>_arm64.deb`，装到 `/opt/simpleburn`）
+- macOS：`scripts/package-dmg.sh --rid osx-arm64` → `dist/macos/SimpleBurn-<版本>-osx-arm64.dmg`
+- Linux（麒麟）tar 包：`scripts/package-linux.sh linux-arm64` → `dist/linux/SimpleBurn-<版本>-linux-arm64.tar.gz`
+- Linux 安装包：`scripts/package-deb.sh`（复用上面的构建）→ `dist/linux/simpleburn_<版本>_arm64.deb`，装到 `/opt/simpleburn`
+
+安装包按平台分目录：`dist/macos/`、`dist/linux/`，校验清单是 `dist/SHA256SUMS.txt`（相对 `dist/` 的路径）。两条线共用 `SimpleBurn/SimpleBurn.csproj` 里的 `<Version>`，发布前先确认版本一致。
 
 三端均为自包含发布，目标机无需安装 .NET。Linux 包的 `tools/` 目录会尽量带上 `mkudffs`、`udfinfo`（udftools）与 `dvd+rw-format`（dvd+rw-tools），内网机器缺包也能用。
 

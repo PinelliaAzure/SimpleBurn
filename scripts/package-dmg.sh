@@ -138,7 +138,8 @@ if [ -n "$OUT_DIR" ]; then
   mkdir -p "$OUT_DIR"
   OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 else
-  OUT_DIR="$DIST_DIR"
+  OUT_DIR="$DIST_DIR/macos"
+  mkdir -p "$OUT_DIR"
 fi
 
 
@@ -246,6 +247,8 @@ dotnet publish "$APP_PROJECT" \
   -p:PublishReadyToRun=true \
   -p:PublishTrimmed=false \
   -p:UseAppHost=true \
+  -p:UsedAvaloniaProducts= \
+  -p:NuGetAudit=false \
   -o "$PUBLISH_DIR"
 
 [ -f "$PUBLISH_DIR/$APP_NAME" ] || die "发布目录里没有可执行文件 $APP_NAME"
