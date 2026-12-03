@@ -27,6 +27,12 @@ chmod +x "$STAGE/opt/simpleburn/app/SimpleBurn"
 cat > "$STAGE/usr/bin/simpleburn" <<'WRAP'
 #!/bin/sh
 # 简单刻录 launcher：自包含运行时，无需系统 .NET。
+# 内网/精简系统常见没有 libicu：此时让 .NET 走不变文化（invariant）模式，
+# 避免启动即崩（"Couldn't find a valid ICU package"）。
+if ! ldconfig -p 2>/dev/null | grep -q 'libicu'; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+fi
+export SIMPLEBURN_RENDER="${SIMPLEBURN_RENDER:-software}"
 exec /opt/simpleburn/app/SimpleBurn "$@"
 WRAP
 chmod 0755 "$STAGE/usr/bin/simpleburn"
@@ -55,8 +61,8 @@ Priority: optional
 Architecture: arm64
 Maintainer: SimpleBurn Project <simpleburn@localhost>
 Installed-Size: $INSTALLED_KB
-Depends: libc6 (>= 2.31), libicu | libicu72 | libicu70, libx11-6, libice6, libsm6, libfontconfig1, libglib2.0-0
-Recommends: xorriso, dvd+rw-tools
+Depends: libc6 (>= 2.31), libx11-6, libice6, libsm6, libfontconfig1, libglib2.0-0, libxrandr2, libxrender1, libxi6, libxext6, libxcb1
+Recommends: libicu63 | libicu66 | libicu70 | libicu72, xorriso, dvd+rw-tools
 Description: 简单刻录 — 三端可读的多会话光盘刻录工具
  一次刻录、多端可读：macOS / 银河麒麟 / Windows 都能读到同一张盘的全部会话，
  每个会话独立成树、按会话导出，追加刻录不会破坏已有数据。
