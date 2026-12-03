@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using SimpleBurn.Infrastructure;
 using System.Threading;
 
 using System.Linq;
@@ -178,6 +179,93 @@ public static class IsoSessionReader
             }
         }
         return written;
+    }
+
+    /// <summary>
+    /// 用 xorriso 补齐"读不到目录"的会话文件清单。
+    /// growisofs 关会话后内核块设备在盘尾直接返回 0 字节（不是报错），新会话目录读出来是空的；
+    /// 但 xorriso 走 SCSI 直读同一时刻就能读，所以用它列目录，避免靠"开仓关仓"刷新。
+    /// 返回原列表或替换了空会话后的新列表。
+    /// </summary>
+    public static IReadOnlyList<DiscSession> EnrichViaXorriso(string rawDevice, IReadOnlyList<DiscSession> sessions)
+    {
+        List<DiscSession>? replaced = null;
+        for (int i = 0; i < sessions.Count; i++)
+        {
+            var session = sessions[i];
+            if (session.Files.Count > 0 || session.SizeBytes <= 0) continue;
+
+            var (files, sizes) = ListSessionViaXorriso(rawDevice, session.StartLba);
+            if (files.Count == 0) continue;
+
+            replaced ??= new List<DiscSession>(sessions);
+            replaced[i] = new DiscSession
+            {
+                Index = session.Index,
+                StartLba = session.StartLba,
+                SizeBytes = session.SizeBytes,
+                VolumeLabel = session.VolumeLabel,
+                RecordedAt = session.RecordedAt,
+                Files = files,
+                FileSizes = sizes,
+                FileListComplete = true,
+            };
+        }
+        return replaced ?? sessions;
+    }
+
+    /// <summary>xorriso -find / -exec lsdl 解析：目录 + 文件（相对路径、字节数）。</summary>
+    private static (IReadOnlyList<string> Files, IReadOnlyList<long> Sizes) ListSessionViaXorriso(
+        string rawDevice, int sessionStart)
+    {
+        var files = new List<string>();
+        var sizes = new List<long>();
+        try
+        {
+            string? xorriso = null;
+            foreach (string candidate in new[] { "/usr/bin/xorriso", "/bin/xorriso" })
+                if (File.Exists(candidate)) { xorriso = candidate; break; }
+            if (xorriso is null) return (files, sizes);
+
+            var psi = new System.Diagnostics.ProcessStartInfo(xorriso)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("-indev"); psi.ArgumentList.Add(rawDevice);
+            psi.ArgumentList.Add("-load"); psi.ArgumentList.Add("sbsector"); psi.ArgumentList.Add(sessionStart.ToString());
+            psi.ArgumentList.Add("-find"); psi.ArgumentList.Add("/"); psi.ArgumentList.Add("-exec"); psi.ArgumentList.Add("lsdl");
+
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return (files, sizes);
+            string output = p.StandardOutput.ReadToEnd();
+            if (!p.WaitForExit(60000)) { try { p.Kill(entireProcessTree: true); } catch { } }
+            if (p.ExitCode != 0) return (files, sizes);
+
+            // 形如：-rw-r--r--    1 501      0            5120 Dec  3 10:13 '/d1/a.txt'
+            var rx = new System.Text.RegularExpressions.Regex(
+                @"^(?<type>[-dlpscb])\S*\s+\S+\s+\S+\s+\S+\s+(?<size>\d+)\s+.*?'(?<path>[^']*)'\s*$");
+            foreach (string line in output.Split('\n'))
+            {
+                var m = rx.Match(line.TrimEnd());
+                if (!m.Success) continue;
+                string path = m.Groups["path"].Value;
+                if (path == "/" || path.Length == 0) continue;
+                string rel = path.TrimStart('/');
+                bool isDir = m.Groups["type"].Value == "d";
+                files.Add(rel);
+                sizes.Add(isDir ? 0 : long.Parse(m.Groups["size"].Value));
+            }
+            if (files.Count > 0)
+                AppLogger.Info($"会话起点 {sessionStart} 的内核读取为空，已用 xorriso 补出 {files.Count} 个条目。");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"xorriso 补目录失败（{ex.Message}）。");
+        }
+        return (files, sizes);
     }
 
     /// <summary>
