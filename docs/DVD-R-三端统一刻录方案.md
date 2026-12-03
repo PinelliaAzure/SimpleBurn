@@ -1,4 +1,4 @@
-# 三端统一刻录方案（v2.3 · 麒麟端真机验证后修订）
+# 三端统一刻录方案（v2.4 · 麒麟端真机验证后修订）
 
 > 目标：同一版本 SimpleBurn 在三端（macOS / Kylin ARM64 / Win11）之间，"任意一端写入后，另外两端都能追加"。
 > 介质基线：一次性 DVD-R（可擦写 DVD-RW/+RW/RAM/BD-RE 复用同一刻录引擎）。
@@ -118,8 +118,14 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 | 2026-12-02 | Kylin 读 26 会话盘（会话列表/展开/导出） | ✅ 导出 SHA-256 与源文件一致 |
 | 2026-12-02 | Kylin 在已有 26 会话盘上追加第 27、28 会话 | ✅ 追加成功，GUI 正常列出，导出无误 |
 | 2026-12-02 | macOS 读回 Kylin 追加后的盘（28 会话） | ✅ 会话 27/28 可见、可展开 |
+| 2026-12-03 | Kylin 独立会话追加（`-C 0,<LBA>`，连续 6 次） | ✅ 每次新增会话只含本次文件，不并入旧会话 |
+| 2026-12-03 | Kylin 写后 SHA-256 校验 | ✅ `xorriso -load sbsector` 抽取后逐文件比对一致；裸设备/挂载两条路在该盘不可用（见下） |
+| 2026-12-03 | Kylin 写入完成弹盘 | ✅ 成功后弹出、失败保留盘片 |
 
-已知限制：macOS 只挂载第一会话（系统行为），Linux 内核同样默认第一会话、需 `sbsector=` 挂最后会话；Windows 端读取需按 TOC 合并（资源管理器/我们的读取器均如此）。
+已知限制：
+- macOS 只挂载第一会话（系统行为），Linux 内核同样默认第一会话、需 `sbsector=` 挂最后会话；Windows 端读取需按 TOC 合并（资源管理器/我们的读取器均如此）。
+- **growisofs 关会话后，内核块设备在盘尾直接返回 0 字节**（`dd … skip=<新会话 PVD LBA>` → `0 bytes copied`，非报错），故写后校验不能用 `/dev/sr0` 裸读，也不能用内核 `mount`；改用 `xorriso -indev /dev/sr0 -load sbsector <会话起点> -osirrox on -extract / <tmp>`（libburn SCSI 直读）抽取后比对。
+- `dvd+rw-mediainfo` 的 `Number of Sessions` 会把"下一可写位置"算成一条轨道（多 1），会话数以 `xorriso -toc` 的 ISO session 表为准。
 
 ---
 
@@ -171,3 +177,22 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 - **2.1.11** Linux 一次性介质写入：`mkisofs + growisofs -Z/-M`，追加镜像带 `-C 0,<新会话LBA>`；可擦写介质保留 UDF 路径。真机在 26 会话盘上追加成功，macOS 读回正常。
 
 剩余：Kylin 初始化 → macOS 追加、Windows 初始化 → macOS 追加；写后 SHA-256 校验增强。
+
+## 快照 2026-12-03 · 2.1.23：麒麟端写后 SHA-256 校验落地
+
+- **2.1.12** 写后校验：Linux 追加写入跟踪 `writtenSessionStart`，`VerifyAfterWrite` 先核对会话数再逐文件比 SHA-256（结构检查专门兜住"镜像缺 `-C` 偏移"）。
+- **2.1.13** 麒麟字体：新增 `SimpleBurn/Infrastructure/LinuxFontResolver.cs`，按 `SIMPLEBURN_FONT` → `fc-match "sans-serif:lang=zh-cn"` → 候选中文字体族自动选择；`SIMPLEBURN_TEXT=gray|subpixel|alias|none`。
+- **2.1.14** 设置页同样套用字体族；"打开日志文件"改用 `xdg-open`（原先硬编码 `/usr/bin/open`）；容量改用 mediainfo 轨道终点兜底。
+- **2.1.15** 追加写入顺序修正：**先生成镜像、再解析 `-C` 地址、然后带 `-C` 重建镜像并烧**（此前先解析后建镜像，dry-run 全部失败 → 回退合并模式，新会话会带出上一会话的目录项）；容量改用 `Next Writable Address`；Linux 不再走合并回退（解析失败直接报错不写盘）。
+- **2.1.16** 写后校验区分"校验做不了"与"校验不通过"；设备状态日志变化才记（不再每 4 秒刷屏）。
+- **2.1.17** 只有写入成功才弹盘，失败保留盘片。
+- **2.1.18** 校验前 `eject -t` 关托盘、等待设备可读最多 30 秒并每 5 秒记状态。
+- **2.1.19** 挂载兜底校验（`mount -t iso9660 -o ro,sbsector=`）与更细的读失败诊断。
+- **2.1.20** 所有 growisofs 调用加 `-use-the-force-luke=notray`——growisofs 默认写完就弹盘，导致校验读不到盘；改由应用控制弹盘。挂载校验命令失败不再中断写入。
+- **2.1.21** 写后校验在 `-C` 提示点附近（±256 扇区）定位真实会话起点（`FindVolumeStartNear` / `ResolveSessionStartLenient`）。
+- **2.1.22** 校验兜底改为 `xorriso -load sbsector` 抽取（内核块设备在盘尾返回 0 字节）。
+- **2.1.23** 裸设备"读不到卷结构"（`VerificationUnavailableException`）也降级到 xorriso，不再把写入判失败。
+
+真机结果（Kylin V10 SP1 / HL-DT-ST DVDRAM DB65SL1 / DVD-R 4.7GB）：连续多次独立会话追加全部正确；写后校验走 xorriso 抽取通过；写入完成正常弹盘。
+
+剩余：Kylin 空白盘初始化 → macOS 追加；Windows 端初始化/追加；Windows 端读取并入同一份验证记录。
