@@ -519,7 +519,7 @@ internal static class MacGrowisofsDriver
             string waitingDetail = readsOldSessions
                 ? "读取盘上已有会话并生成镜像"
                 : fromImage
-                    ? "生成镜像并准备写入（不读取盘上旧会话）"
+                    ? "生成镜像并准备写入"
                     : "初始化光盘并准备写入";
             string lastLine = string.Empty;
             long lastBlocks = -1;

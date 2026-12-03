@@ -211,8 +211,8 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 string isoDetail = rewriting
                     ? "打包旧文件与本次新文件（整盘重写）"
                     : appended
-                        ? "打包本次新增文件（不读取盘上旧内容）"
-                        : "打包本次文件（不读取盘上旧内容）";
+                        ? "打包本次新增文件（独立会话）"
+                        : "打包本次文件";
                 progress.Report(Stage(40, "生成镜像", isoDetail, total, total, sw));
                 await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
                         line => AppLogger.Info(line), ct)
