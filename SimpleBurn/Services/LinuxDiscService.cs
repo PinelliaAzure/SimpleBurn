@@ -771,11 +771,11 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         {
             result = IsoSessionReader.VerifySession(device, sessionStart, expected, AppLogger.Info);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or IsoSessionReader.VerificationUnavailableException)
         {
-            // 裸设备读不到时，改用内核 ISO9660 驱动按 sbsector 挂载新会话再比对：
-            // 驱动内部有重试，比直接 open(/dev/sr0) 稳得多。
-            AppLogger.Info($"校验提示：裸设备暂不可读（{ex.Message}），改用 xorriso 抽取校验。");
+            // 裸设备读不到（或读得到但看不到卷结构）时，改用 xorriso 直读新会话再比对。
+            AppLogger.Info($"校验提示：裸设备校验不可用（{ex.Message}），改用 xorriso 抽取校验。");
             if (VerifyViaXorrisoAsync(device, sessionStart, expected, progress, sw, total, ct)
                 .GetAwaiter().GetResult())
                 return;

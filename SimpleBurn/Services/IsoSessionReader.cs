@@ -181,6 +181,12 @@ public static class IsoSessionReader
     }
 
     /// <summary>
+    /// 读不到卷结构 / 设备读失败这类"校验暂时做不了"的情况。
+    /// 与"校验不通过"（内容不一致）区分：调用方可以降级到其它读取方式，而不是判写入失败。
+    /// </summary>
+    public sealed class VerificationUnavailableException(string message) : Exception(message);
+
+    /// <summary>
     /// 在提示位置附近找真正的卷起点：growisofs 的 -C 提示与实际落盘起点可能差几个扇区
     /// （实测差 16 扇区时提示点读不到 PVD，导致写后校验报"无法识别会话卷结构"）。
     /// 返回提示点、提示点附近第一个能读出卷结构的位置；都不行时返回 null。
@@ -251,12 +257,12 @@ public static class IsoSessionReader
         {
             int? found = FindVolumeStartNear(stream, sessionStart);
             if (found is null)
-                throw new InvalidOperationException(
+                throw new VerificationUnavailableException(
                     $"无法识别新会话的卷结构，无法校验 SHA-256（会话起点 {sessionStart} 附近也没有有效卷描述符）。");
             log?.Invoke($"会话起点修正：提示 {sessionStart} 处读不到卷结构，实际定位到 {found.Value}");
             sessionStart = found.Value;
             volume = ReadVolume(stream, sessionStart)
-                     ?? throw new InvalidOperationException("无法识别新会话的卷结构，无法校验 SHA-256。");
+                     ?? throw new VerificationUnavailableException("无法识别新会话的卷结构，无法校验 SHA-256。");
         }
         var vol = volume.Value;
         int baseOffset = vol.RootLba < sessionStart ? sessionStart : 0;
