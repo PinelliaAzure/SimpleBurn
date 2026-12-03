@@ -38,8 +38,18 @@ WRAP
 chmod 0755 "$STAGE/usr/bin/simpleburn"
 
 cp scripts/simpleburn.desktop "$STAGE/usr/share/applications/simpleburn.desktop"
+
+# 图标：UKUI/peony 的桌面图标主要从 /usr/share/pixmaps 与 hicolor 按尺寸取，
+# 只放 256x256 时部分版本会退化成通用图标，所以按常用尺寸各放一份。
 if [[ -f SimpleBurn/Assets/app-icon.png ]]; then
-  cp SimpleBurn/Assets/app-icon.png "$STAGE/usr/share/icons/hicolor/256x256/apps/simpleburn.png"
+  mkdir -p "$STAGE/usr/share/pixmaps"
+  for size in 256 128 64 48 32; do
+    dir="$STAGE/usr/share/icons/hicolor/${size}x${size}/apps"
+    mkdir -p "$dir"
+    sips -z "$size" "$size" SimpleBurn/Assets/app-icon.png --out "$dir/simpleburn.png" >/dev/null 2>&1 \
+      || cp SimpleBurn/Assets/app-icon.png "$dir/simpleburn.png"
+  done
+  cp "$STAGE/usr/share/icons/hicolor/256x256/apps/simpleburn.png" "$STAGE/usr/share/pixmaps/simpleburn.png"
 fi
 
 INSTALLED_KB=$(python3 -c "
@@ -78,6 +88,11 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
+# UKUI(peony) 会缓存图标查找结果，清掉让桌面重新解析
+rm -f /root/.cache/icon-cache.kcache 2>/dev/null || true
+for home in /home/*; do
+  rm -f "$home/.cache/icon-cache.kcache" 2>/dev/null || true
+done
 POST
 chmod 0755 "$STAGE/DEBIAN/postinst"
 
