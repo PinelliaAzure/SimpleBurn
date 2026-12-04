@@ -805,13 +805,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void TrackDiscSignature(DiscDevice? device)
     {
-        // 只看“盘本身”是否变化：写入会改变 Sessions/State，不能因此清空刚生成的日志。
-        // 只有拔盘/换盘（含同一张盘重新放入）才清空；下一次刻录开始时再清一次。
-        string sig = device is null ? "" : $"{device.DevicePath}|{device.MediaType}|{device.CapacityBytes}";
-        if (sig == _discSignature) return;
-        bool hadDisc = _discSignature.Length > 0;
-        _discSignature = sig;
-        if (hadDisc || device is not null) ClearDisplayedLog();
+        // 日志只在“下一次真正开始刻录”时清空（见 WriteAsync 开头）。
+        // 拔盘、弹盘、换盘都不清——用户要看的是上一次刻录的结果。
+        _discSignature = device is null ? "" : $"{device.DevicePath}|{device.MediaType}|{device.CapacityBytes}";
     }
 
     private void ClearDisplayedLog()
