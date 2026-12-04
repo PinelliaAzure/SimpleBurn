@@ -13,7 +13,7 @@
   `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.sh`（后者需 `NUGET_PACKAGES=/tmp/nuget-sb`）
 - **遗留事项**：① Windows 端到端真机验收（VM 封 SCSI 直通，错误 50/1450，真机才算数）
   ② 麒麟真机复测 2.6.13（Linux 代码自 2.6.10 未变，只有版本号）
-  ③ mac 上 +RW 整盘重写必须走 drutil 擦除、会弹盘，体验可优化（`cdrecord blank` 在该光驱报 `non Ricoh based drive`）
+  ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
 
 ## 四场战役（完整对话在 源转录/）
 
