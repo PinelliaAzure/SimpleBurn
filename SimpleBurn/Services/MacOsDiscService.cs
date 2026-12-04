@@ -229,7 +229,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     // DVD+RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），必须先擦除。
                     // 优先用 cdrecord 原地擦除（不会弹盘）；不可用时退回 drutil（会弹盘并等待塞回）。
                     progress.Report(Stage(43, "擦除光盘", "清除旧数据（原地擦除，光盘不会弹出）", total, total, sw));
-                    bool erasedInPlace = await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
+                    var (erasedInPlace, eraseDetail) = await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
                     if (erasedInPlace)
                     {
                         // cdrecord blank 退出后设备还会忙几秒（独占锁未释放），
@@ -238,6 +238,14 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                         await Task.Delay(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
                         AppLogger.Info("原地擦除完成：光盘已清空，光驱已就绪，直接继续刻录。");
                         progress.Report(Stage(43, "擦除完成", "光盘已清空，继续写入", total, total, sw));
+                    }
+                    else if (request.Device.MediaType.Contains("+RW", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // drutil erase quick 对 DVD+RW 只会弹盘、并不清数据，失败原因也会被后面的
+                        // growisofs "already carries isofs" 掩盖。这里不弹盘，直接交给 growisofs
+                        // 自己 pre-format（BurnIndependentWithRetryAsync 里的 pty 确认路径）。
+                        AppLogger.Info($"DVD+RW：cdrecord 原地擦除失败（{eraseDetail}），跳过 drutil 擦除，改由 growisofs 自行 pre-format。");
+                        progress.Report(Stage(43, "擦除光盘", "改由写入时重置光盘（不会弹出）", total, total, sw));
                     }
                     else
                     {
@@ -410,7 +418,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
     /// 原地擦除可重写盘：cdrecord 的 blank=fast 走 MMC BLANK，完成后不会弹出介质。
     /// 找不到 cdrecord 或擦除失败时返回 false，由调用方退回 drutil（会弹盘）。
     /// </summary>
-    private async Task<bool> TryEraseInPlaceAsync(string block, TimeSpan timeout, CancellationToken ct)
+    private async Task<(bool Ok, string? Detail)> TryEraseInPlaceAsync(string block, TimeSpan timeout, CancellationToken ct)
     {
         string? cdrecord = null;
         foreach (var candidate in new[] { "/opt/homebrew/bin/cdrecord", "/usr/local/bin/cdrecord", "/opt/local/bin/cdrecord" })
@@ -420,7 +428,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         if (cdrecord is null)
         {
             AppLogger.Info("未找到 cdrecord，退回 drutil 擦除（会弹出光盘）。");
-            return false;
+            return (false, "未找到 cdrecord");
         }
 
         // 卷还挂着时 cdrecord 拿不到独占访问，先卸载。
@@ -435,12 +443,14 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             AppLogger.Info($"cdrecord 原地擦除退出码：{code}");
             if (code != 0 && !string.IsNullOrWhiteSpace(output))
                 AppLogger.Info($"cdrecord 擦除输出：{output.Trim()}");
-            return code == 0;
+            // cdrecord 的关键失败信息（如 power calibration area error）翻译成人话，
+            // 后面如果 growisofs 也失败，会把这条真实原因一起带出去。
+            return (code == 0, code == 0 ? null : SummarizeEraseFailure(output));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             AppLogger.Info("cdrecord 原地擦除超时，退回 drutil 擦除（会弹出光盘）。");
-            return false;
+            return (false, "cdrecord 擦除超时");
         }
     }
 
@@ -471,6 +481,17 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                             what: appended ? "独立会话" : firstSessionWhat,
                             keepsAppendable: appended || keepsAppendable).ConfigureAwait(false);
                 return;
+            }
+            catch (InvalidOperationException ex) when (!appended
+                && ex.Message.Contains("already carries isofs", StringComparison.OrdinalIgnoreCase))
+            {
+                AppLogger.Info("growisofs 以「盘上已有 ISO9660」拒绝非交互覆写，改用带确认的写入方式（pty 自动答 y）。");
+                if (await MacGrowisofsDriver.BurnImageWithConfirmAsync(raw, isoPath, speed,
+                        line => AppLogger.Info(line), ct).ConfigureAwait(false))
+                    return;
+                throw new InvalidOperationException(
+                    "这张可擦写盘无法重置：growisofs 拒绝覆写，带确认的直接重置也失败了。"
+                    + "通常是盘片的写入校准区已损坏，请换一张新的 +RW / -RW。", ex);
             }
             catch (Exception ex) when (attempt < maxAttempts && IsTransientBurnError(ex.Message))
             {
@@ -718,6 +739,26 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
         return want.Success
             ? $"校验通过：已写入第 {sessionsAfter} 个会话，光盘仍可追加。"
             : $"校验通过：已写入第 {sessionsAfter} 个会话，但光盘已关闭（不可再追加）。";
+    }
+
+    /// <summary>从 cdrecord/growisofs 输出里挑出最能说明问题的一行，用于错误提示。</summary>
+    private static string SummarizeEraseFailure(string output)
+    {
+        string text = output ?? string.Empty;
+        if (text.Contains("power calibration area error", StringComparison.OrdinalIgnoreCase))
+            return "光盘的写入功率校准区（PCA）报错，这张盘可能已无法写入";
+        if (text.Contains("Cannot blank DVD+RW media with non Ricoh based drive", StringComparison.OrdinalIgnoreCase))
+            return "cdrecord 认为这张 +RW 的擦除方式不被驱动支持";
+        foreach (string line in text.Split('\n'))
+        {
+            string t = line.Trim();
+            if (t.Length == 0) continue;
+            if (t.StartsWith("cdrecord:", StringComparison.Ordinal) && t.Contains("Cannot", StringComparison.OrdinalIgnoreCase))
+                return t;
+            if (t.Contains("Sense", StringComparison.OrdinalIgnoreCase) && t.Contains("error", StringComparison.OrdinalIgnoreCase))
+                return t;
+        }
+        return "cdrecord 擦除失败（详见日志）";
     }
 
     /// <summary>把 hdiutil / drutil 的底层报错翻译成用户能理解的提示。</summary>

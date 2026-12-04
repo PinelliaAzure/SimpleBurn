@@ -469,6 +469,55 @@ internal static class MacGrowisofsDriver
             fromImage: true, keepsAppendable: keepsAppendable, readsOldSessions: false);
     }
 
+    /// <summary>
+    /// growisofs 在非交互环境遇到「盘上已有 ISO9660」会直接 FATAL（exit 144），
+    /// 但它只在交互环境才询问；用 BSD script 给一个 pty 并预答 y，growisofs 就会
+    /// 自己 pre-format（+RW 的复位）后覆写。可擦写盘整盘重写时作为擦除失败的兜底。
+    /// </summary>
+    internal static async Task<bool> BurnImageWithConfirmAsync(string rawDevice, string isoPath, int speed,
+        Action<string> logLine, CancellationToken ct)
+    {
+        const string ScriptTool = "/usr/bin/script";
+        if (!File.Exists(ScriptTool)) return false;
+
+        string growisofs = ResolveTool(GrowisofsTool);
+        var psi = new ProcessStartInfo(ScriptTool)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        // BSD script：script [-q] [file [command ...]]
+        psi.ArgumentList.Add("-q");
+        psi.ArgumentList.Add("/dev/null");
+        psi.ArgumentList.Add(growisofs);
+        psi.ArgumentList.Add("-use-the-force-luke=notray");
+        foreach (string a in BuildIsoBurnArguments(rawDevice, isoPath, speed))
+            psi.ArgumentList.Add(a);
+
+        logLine($"growisofs 拒绝非交互覆写，改用带确认的写入（pty，自动答 y）：{rawDevice}={isoPath}");
+        using var p = Process.Start(psi);
+        if (p is null) return false;
+        try
+        {
+            await p.StandardInput.WriteAsync("y\ny\n").ConfigureAwait(false);
+            await p.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            string stdout = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
+            string stderr = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            if (p.ExitCode != 0)
+                logLine($"带确认写入退出码 {p.ExitCode}：{(stderr + " " + stdout).Trim()}");
+            return p.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            logLine($"带确认写入异常：{ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>启动 growisofs 并推进进度（按数据量估算时长，40%–97%）。</summary>
     private static async Task RunGrowisofsAsync(
         string rawDevice, IReadOnlyList<string> args, long bytes, string what,
