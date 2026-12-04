@@ -496,6 +496,58 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         }
     }
 
+    /// <summary>读一次 dvd+rw-mediainfo 原始输出；工具不可用或失败返回 null。</summary>
+    internal static string? QueryMediaInfoText(string device)
+    {
+        string tool;
+        try { tool = ResolveTool("dvd+rw-mediainfo", "/usr/bin/dvd+rw-mediainfo"); }
+        catch { return null; }
+        var (code, output) = RunCapture(tool, device);
+        if (code != 0 && string.IsNullOrWhiteSpace(output)) return null;
+        return output;
+    }
+
+    /// <summary>
+    /// 解析 +RW 的后台格式化状态（"suspended" / "in progress (12.3%)" / "none" …）；
+    /// 输出里没有这一行时返回空串（DVD-RAM 等介质）。
+    /// </summary>
+    internal static string ParseBackgroundFormatStatus(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var m = Regex.Match(text, @"BG Format Status:\s*(?<s>[^\r\n]*)");
+        return m.Success ? m.Groups["s"].Value.Trim() : string.Empty;
+    }
+
+    /// <summary>
+    /// 等 +RW 的后台格式化跑完：只轮询 mediainfo（读命令不会打断后台格式化），
+    /// 期间绝不写盘。15 分钟仍未完成就如实记录，交给后续写入报错。
+    /// </summary>
+    private static async Task WaitForBackgroundFormatAsync(string device,
+        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
+    {
+        const int maxAttempts = 180;
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            string status = ParseBackgroundFormatStatus(QueryMediaInfoText(device));
+            bool stillFormatting = status.Contains("suspended", StringComparison.OrdinalIgnoreCase)
+                                   || status.Contains("in progress", StringComparison.OrdinalIgnoreCase);
+            if (!stillFormatting)
+            {
+                AppLogger.Info($"整盘重写：后台格式化完成（BG Format Status = {status}）。");
+                ReportEraseDone(progress, sw, total);
+                return;
+            }
+
+            if (attempt % 6 == 0)
+                AppLogger.Info($"整盘重写：等待后台格式化（{status}），已等 {attempt * 5} 秒。");
+            progress.Report(Stage(43, "擦除光盘", $"后台格式化中（{status}）", 0, total, sw));
+            await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+
+        AppLogger.Info("整盘重写：后台格式化等待超时（15 分钟），盘仍停在格式化中。");
+    }
+
     private static void ReportEraseDone(IProgress<WriteProgress> progress, Stopwatch sw, long total)
     {
         progress.Report(Stage(43, "擦除完成", "光盘已清空，等待光驱就绪…", total, total, sw));
@@ -562,10 +614,26 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
+            string bgStatus = ParseBackgroundFormatStatus(QueryMediaInfoText(device));
+            if (bgStatus.Contains("suspended", StringComparison.OrdinalIgnoreCase)
+                || bgStatus.Contains("in progress", StringComparison.OrdinalIgnoreCase))
+            {
+                // 被中断过的 +RW 后台格式化会停在 suspended：盘还没真正格式化完，
+                // 这时任何写入（包括 growisofs 自己）都会在起始轨 OPC 失败，
+                // 报 "POWER CALIBRATION AREA ERROR"。重启格式化并等它跑完，期间绝不写盘。
+                AppLogger.Info($"整盘重写：+RW 的后台格式化停在「{bgStatus}」，重启格式化并等待完成。");
+                progress.Report(Stage(43, "擦除光盘", "恢复被中断的格式化（原地进行，光盘不会弹出）", 0, total, sw));
+                string fmt = ResolveTool("dvd+rw-format", "/usr/bin/dvd+rw-format");
+                var (fmtCode, fmtOut) = RunCapture(fmt, $"-force {device}");
+                AppLogger.Info($"整盘重写：dvd+rw-format -force 退出码 {fmtCode}（{Head(fmtOut)}）");
+                await WaitForBackgroundFormatAsync(device, progress, sw, total, ct).ConfigureAwait(false);
+                return;
+            }
+
             // DVD+RW 没有 blank 语义，format 只刷新 lead-in、不清数据区；它靠 growisofs -Z
-            // 就地覆写并由 growisofs 自己发 BLANK 复位。手动 dd / format 会把盘面写到
-            // 半途（留下不完整轨道），反而让后续 growisofs 在起始轨做功率校准时报错。
-            // 所以这里什么都不做，只记录盘头状态供排障；拒绝写入的兜底见 BurnImageInteractiveAsync。
+            // 就地覆写。手动 dd 清盘头会把盘面写到半途（留下不完整轨道），反而让后续
+            // growisofs 在起始轨做功率校准时报错，所以这里不碰盘面，只记录状态供排障；
+            // growisofs 非交互拒绝覆写时的兜底见 BurnImageWithConfirmAsync。
             AppLogger.Info($"整盘重写：+RW 交给 growisofs -Z 就地覆写（盘头扇区 16 = {ReadHeadSignatureHex(device)}）。");
             ReportEraseDone(progress, sw, total);
             return;

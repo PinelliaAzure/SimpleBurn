@@ -170,6 +170,20 @@ public class CommandArgumentTests
     }
 
     [Fact]
+    public void LinuxMediaInfo_ParsesSuspendedBackgroundFormat()
+    {
+        string text = "READ DISC INFORMATION:\n  Disc status:\t\tcomplete\n  Number of Sessions:\t1\n  BG Format Status:\tsuspended\n";
+        Assert.Contains("suspended", SimpleBurn.Services.LinuxDiscService.ParseBackgroundFormatStatus(text));
+    }
+
+    [Fact]
+    public void LinuxMediaInfo_NoBackgroundFormatLine_ReturnsEmpty()
+    {
+        Assert.Equal(string.Empty, SimpleBurn.Services.LinuxDiscService.ParseBackgroundFormatStatus("READ DISC INFORMATION:\n  Disc status:\tblank\n"));
+        Assert.Equal(string.Empty, SimpleBurn.Services.LinuxDiscService.ParseBackgroundFormatStatus(null));
+    }
+
+    [Fact]
     public void LinuxMediaInfo_AppendableMultisession()
     {
         const string text =
