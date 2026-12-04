@@ -261,6 +261,11 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
             && !Has(WindowsImapi.MediaNonEmptySession))
             return DiscState.Blank;
 
+        // 可擦写介质只要已有卷/会话，就按“可重写”处理：写入仍是直接往 UDF 卷里加文件，
+        // 但界面会提供「保留旧文件（整盘重写）」开关；关闭时先擦除+格式化，再只写本次文件。
+        if (!writeOnce && (volumePresent || Has(WindowsImapi.MediaNonEmptySession)))
+            return DiscState.Rewritable;
+
         if (Has(WindowsImapi.MediaAppendable) || Has(WindowsImapi.MediaNonEmptySession) || volumePresent)
         {
             if (isUdf201) return DiscState.ReadyUdf201;
@@ -340,10 +345,14 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
 
         // 与 mac 同语义：有数据但不可追加且用户没选重格 → 明确报错；ISO 只能写空白盘。
         int sessionsBefore = Math.Max(0, device.Sessions);
+        bool rewriting = device.State == DiscState.Rewritable;
         bool discHasData = sessionsBefore > 0
-            || device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable;
+            || device.State is DiscState.ReadyUdf201 or DiscState.NotRewritable or DiscState.Rewritable;
         bool discAppendable = device.State == DiscState.ReadyUdf201;
-        if (discHasData && !discAppendable && !request.NeedsFormat)
+        // 可擦写盘：不勾「保留旧文件」时先擦除+格式化再写；否则直接往现有 UDF 卷里加文件。
+        bool clearOldOnRewrite = rewriting && !request.KeepExistingOnRewrite && discHasData;
+        bool needsFormat = request.NeedsFormat || clearOldOnRewrite;
+        if (discHasData && !discAppendable && !rewriting && !needsFormat)
             throw new InvalidOperationException(
                 "这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
         if (isIsoBurn && discHasData)
@@ -361,7 +370,7 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                         files, progress, ct).ConfigureAwait(false);
             else
                 await RewritableAsync(request, device.DevicePath, files, total, sw,
-                        progress, ct).ConfigureAwait(false);
+                        needsFormat, progress, ct).ConfigureAwait(false);
             succeeded = true;
         }
         catch (OperationCanceledException)
@@ -379,7 +388,7 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
 
     /// <summary>可擦写介质：可选快速擦除 + format UDF 2.01 + 盘符直写 + 清单/校验。</summary>
     private async Task RewritableAsync(WriteRequest request, string letter, IReadOnlyList<PendingFile> files,
-        long total, Stopwatch sw, IProgress<WriteProgress> progress, CancellationToken ct)
+        long total, Stopwatch sw, bool needsFormat, IProgress<WriteProgress> progress, CancellationToken ct)
     {
         void Report(int pct, string stage, string detail, long written = 0) =>
             progress.Report(Stage(pct, stage, detail, written, total, sw));
@@ -387,7 +396,7 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
         var before = request.VerifyAfterWrite ? SnapshotDisc(letter) : (0, 0L);
         long copied = 0;
 
-        if (request.NeedsFormat)
+        if (needsFormat)
         {
             Report(4, "格式化光盘", "快速擦除旧数据");
             await TryQuickEraseAsync(letter, ct).ConfigureAwait(false);
