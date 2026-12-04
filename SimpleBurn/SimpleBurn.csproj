@@ -9,11 +9,11 @@
     <AssemblyName>SimpleBurn</AssemblyName>
     <RootNamespace>SimpleBurn</RootNamespace>
     <Title>简单刻录</Title>
-    <Version>2.5.9</Version>
+    <Version>2.6.0</Version>
     <Authors>PinelliaAzure</Authors>
     <Company>SimpleBurn</Company>
     <Product>简单刻录</Product>
-    <Description>三端通用的 UDF 2.01 可反复追加光盘写入工具</Description>
+    <Description>三端通用的可追加 / 可重写光盘刻录工具（DVD-R 多会话，DVD±RW 整盘重写）</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -73,8 +73,9 @@ Maintainer: SimpleBurn Project <simpleburn@localhost>
 Installed-Size: $INSTALLED_KB
 Depends: libc6 (>= 2.31), libx11-6, libice6, libsm6, libfontconfig1, libglib2.0-0, libxrandr2, libxrender1, libxi6, libxext6, libxcb1
 Recommends: libicu63 | libicu66 | libicu70 | libicu72, xorriso, dvd+rw-tools
-Description: 简单刻录 — 三端可读的多会话光盘刻录工具
- 一次刻录、多端可读：macOS / 银河麒麟 / Windows 都能读到同一张盘的全部会话，
+Description: 简单刻录 — 支持追加与重写的三端光盘刻录工具
+ 一次刻录、多端可读：macOS / 银河麒麟 / Windows 都能读到同一张盘的全部会话。
+ DVD-R 多会话追加；DVD±RW 读回旧文件后整盘重写（可保留或清除旧文件）。
  每个会话独立成树、按会话导出，追加刻录不会破坏已有数据。
  读盘与写盘通过 xorriso / growisofs / mkisofs 完成，写盘时经 pkexec 单次提权。
 CTRL

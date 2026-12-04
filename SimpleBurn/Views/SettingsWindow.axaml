@@ -113,13 +113,17 @@
             <TextBlock Text="简单刻录" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" />
             <TextBlock Text="{Binding VersionText}" Classes="caption" FontSize="11" HorizontalAlignment="Center" />
           </StackPanel>
-          <TextBlock Text="可反复追加的多会话刻录工具"
+          <TextBlock Text="可追加、可重写的多会话刻录工具"
                      Classes="caption" FontSize="11" HorizontalAlignment="Center" />
           <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,4" Width="420" />
           <StackPanel Spacing="7" MaxWidth="420">
             <Grid ColumnDefinitions="Auto,*">
               <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
-              <TextBlock Grid.Column="1" Text="追加写入：每次只新增一个会话，原有文件保持不动" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+              <TextBlock Grid.Column="1" Text="追加写入：DVD-R 每次只新增一个会话，原有文件保持不动" Classes="caption" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*">
+              <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="整盘重写：DVD±RW 先读回旧文件再重写，默认保留旧文件，也可选择只写本次" Classes="caption" FontSize="11" TextWrapping="Wrap" />
             </Grid>
             <Grid ColumnDefinitions="Auto,*">
               <Ellipse Grid.Column="0" Width="4" Height="4" Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0" />

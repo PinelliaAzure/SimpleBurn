@@ -23,7 +23,7 @@
       <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <TextBlock Text="简单刻录" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
-          <TextBlock Classes="caption" Text="三端可读的多会话光盘 · 独立会话 · 按会话导出" VerticalAlignment="Center" />
+          <TextBlock Classes="caption" Text="三端可读 · DVD-R 多会话追加 / DVD±RW 整盘重写 · 按会话导出" VerticalAlignment="Center" />
         </StackPanel>
         <Button Grid.Column="2" Classes="toolbar" Click="OnOpenSettingsClick" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal" Spacing="5">
