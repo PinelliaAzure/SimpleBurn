@@ -19,7 +19,7 @@
 
 ```bash
 dotnet build -p:UsedAvaloniaProducts=          # 沙箱内必须加此参数
-dotnet test -p:UsedAvaloniaProducts=           # 基线 91/91
+dotnet test -p:UsedAvaloniaProducts=           # 基线 110/110
 NUGET_PACKAGES=/tmp/nuget-sb bash scripts/package-windows.sh   # Windows 打包
 ```
 
