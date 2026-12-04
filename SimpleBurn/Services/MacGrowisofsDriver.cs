@@ -300,7 +300,7 @@ internal static class MacGrowisofsDriver
         foreach (string a in BuildIsoArguments(staging, volumeLabel, isoPath, sessionStartLba))
             psi.ArgumentList.Add(a);
 
-        logLine("生成镜像：把本次文件打包成独立会话（不读取盘上旧内容）。");
+        logLine("生成镜像：用 mkisofs 打包临时目录（可由上层脚本调用合并或独立镜像）。");
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 mkisofs。");
         using var killReg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { /* ignore */ } });
         var outTask = p.StandardOutput.ReadToEndAsync(ct);
@@ -315,7 +315,9 @@ internal static class MacGrowisofsDriver
         }
         long size = 0;
         try { size = new FileInfo(isoPath).Length; } catch { /* ignore */ }
-        logLine($"镜像已生成：{size / 1024 / 1024} MB。");
+        logLine(size >= 1024L * 1024
+            ? $"镜像已生成：{size / 1024.0 / 1024.0:0.0} MB。"
+            : $"镜像已生成：{size / 1024.0:0.0} KB。");
     }
 
     /// <summary>把现成镜像追加为新会话（growisofs -M dev=image，不合并旧会话）。</summary>

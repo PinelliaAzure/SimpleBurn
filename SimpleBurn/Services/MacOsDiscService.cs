@@ -232,7 +232,11 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                     bool erasedInPlace = await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
                     if (erasedInPlace)
                     {
-                        AppLogger.Info("原地擦除完成：光盘已清空，直接继续刻录。");
+                        // cdrecord blank 退出后设备还会忙几秒（独占锁未释放），
+                        // 立即起 growisofs 会被 0xe00002d5 拒绝；这里等它稳定下来。
+                        progress.Report(Stage(43, "擦除完成", "光盘已清空，等待光驱就绪…", total, total, sw));
+                        await Task.Delay(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
+                        AppLogger.Info("原地擦除完成：光盘已清空，光驱已就绪，直接继续刻录。");
                         progress.Report(Stage(43, "擦除完成", "光盘已清空，继续写入", total, total, sw));
                     }
                     else
@@ -777,7 +781,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
             }
             else if (File.Exists(trimmed))
             {
-                File.Copy(trimmed, dest);
+                File.Copy(trimmed, dest, overwrite: true);
                 onCopied(new FileInfo(trimmed).Length);
             }
         }
