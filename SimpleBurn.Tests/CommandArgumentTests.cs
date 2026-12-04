@@ -300,6 +300,47 @@ public class CommandArgumentTests
         Assert.Equal(expected, LinuxDiscService.ShouldUseIsoSessions(device));
     }
 
+    // ---------- Linux 可擦写盘（整盘重写，口径同 mac 2.5.1）----------
+
+    [Fact]
+    public void LinuxDisc_ClosedRewritable_MapsToRewritable()
+    {
+        var info = new LinuxDiscService.MediaInfo("DVD-RW Sequential", 3, Blank: false, Appendable: false);
+        Assert.Equal(DiscState.Rewritable, LinuxDiscService.StateFromMediaInfo(info, info.MediaType));
+    }
+
+    [Fact]
+    public void LinuxDisc_ClosedWriteOnce_MapsToNotRewritable()
+    {
+        var info = new LinuxDiscService.MediaInfo("DVD-R Sequential", 5, Blank: false, Appendable: false);
+        Assert.Equal(DiscState.NotRewritable, LinuxDiscService.StateFromMediaInfo(info, info.MediaType));
+    }
+
+    [Fact]
+    public void LinuxDisc_OpenDisc_MapsToAppendable()
+    {
+        var info = new LinuxDiscService.MediaInfo("DVD-R Sequential", 2, Blank: false, Appendable: true);
+        Assert.Equal(DiscState.ReadyUdf201, LinuxDiscService.StateFromMediaInfo(info, info.MediaType));
+    }
+
+    [Fact]
+    public void LinuxDisc_Blank_MapsToBlank()
+    {
+        var info = new LinuxDiscService.MediaInfo("DVD+RW", 0, Blank: true, Appendable: false);
+        Assert.Equal(DiscState.Blank, LinuxDiscService.StateFromMediaInfo(info, info.MediaType));
+    }
+
+    [Fact]
+    public void LinuxDisc_BlankArguments_UsesBlankFast_AndNoEject()
+    {
+        var args = LinuxDiscService.BuildBlankArguments("/dev/sr0").ToArray();
+
+        Assert.Contains("dev=/dev/sr0", args);
+        Assert.Contains("blank=fast", args); // 快擦除：不重写整盘，也不弹盘
+        Assert.DoesNotContain("eject", args);
+        Assert.DoesNotContain("-eject", args);
+    }
+
     // ---------- Windows ----------
 
     [Fact]

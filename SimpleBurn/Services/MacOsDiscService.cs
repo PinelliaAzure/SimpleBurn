@@ -399,7 +399,7 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                 ? "整盘重写完成，旧文件已保留"
                 : "整盘重写完成，旧文件已清除"
             : appended
-                ? "已追加新会话，可继续追加或取出光盘"
+                ? "新会话已追加，可继续追加或取出光盘"
                 : keepsAppendable
                     ? "写入完成，可继续追加或取出光盘"
                     : "写入完成，可取出光盘（这张盘下次写入会整盘重写）";

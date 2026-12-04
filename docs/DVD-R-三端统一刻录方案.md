@@ -210,3 +210,18 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 - 真机验证项（待用户执行）：Windows 空白 DVD-R 首刻 → mac 追加；Windows 追加刻录 → Windows/mac 读全部会话；Windows 弹盘前安全移除提示。
 
 剩余：Windows 真机端到端验证。
+
+## 快照 2026-12-04 · 2.5.7：Linux 可擦写盘整盘重写（对齐 mac 2.5.1–2.5.6）
+
+- **状态口径**：`LinuxDiscService.ListDevices` 新增 `StateFromMediaInfo`——空白 → `Blank`；仍可追加 → `ReadyUdf201`；已关闭的可擦写盘 → `Rewritable`（此前一律 `NotRewritable`，界面直接把 DVD±RW 判死刑）；其余已关闭介质 → `NotRewritable`。
+- **整盘重写链路**：`WriteAsync` 新增 `Rewritable` 分支 → `WriteRewritableAsync`：
+  1. 勾选「保留旧文件（整盘重写）」时，用 `xorriso -indev dev -load sbsector <最后会话起点> -osirrox on -extract / <staging>` 读回旧会话（起点取 `MacGrowisofsDriver.QueryMediaState` 的 `LastSessionStart`）；
+  2. `CopyInto` 整理本次文件 + 可选 `SHA256SUMS.txt`；
+  3. `mkisofs` 打包（保留旧文件时日志写「打包旧文件与本次新文件」）；
+  4. 原地擦除：DVD-RW 用 `cdrecord -v dev=<dev> blank=fast gracetime=0`（不弹盘，擦完等 3 秒），+RW / RAM 跳过擦除由 `growisofs -Z` 自行初始化；
+  5. `growisofs -Z` 整盘重建（`keepsAppendable:false`，本次写入后盘面只剩一个会话）；
+  6. 写后校验：会话数核对 + `IsoSessionReader.VerifySession` 逐文件 SHA-256（读不到时 `VerifyViaXorrisoAsync` 兜底抽取）。
+- **空白可擦写盘**：改走 ISO 首会话（`growisofs -Z`），不再依赖 UDF `mkudffs` 挂载链路；`ReadyUdf201` 的可擦写盘仍保留旧 UDF 追加路径。
+- **托盘**：整条链路不自动开合托盘，只有写完且勾选「写完后弹出光盘」才弹；失败保留盘片。
+- **测试**：新增 `StateFromMediaInfo` 四个映射用例 + `BuildBlankArguments` 断言，104/104 通过。
+- 真机验证项（待用户执行）：DVD+RW / DVD-RW 各一张——保留旧文件重写、清除旧文件重写、重写后会话数为 1。

@@ -79,13 +79,10 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             {
                 // 与 macOS 用 drutil 同一思路：只问光驱（dvd+rw-mediainfo），不裸读设备、不需要 root。
                 // 有会话且仍可追加 → 视为"可直接追加"（沿用 ReadyUdf201 这个历史状态名）；
-                // 会话已关闭 → 只读（NotRewritable）；空白盘 → Blank。
+                // 已关闭的可擦写盘 → Rewritable（可整盘重写，同 mac 2.5.1）；
+                // 其余已关闭介质 → 只读（NotRewritable）；空白盘 → Blank。
                 sessions = info.Sessions;
-                state = info.Blank
-                    ? DiscState.Blank
-                    : info.Appendable
-                        ? DiscState.ReadyUdf201
-                        : DiscState.NotRewritable;
+                state = StateFromMediaInfo(info, media);
             }
             else
             {
@@ -362,13 +359,26 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (!isoDirect && files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
 
         // 一次性介质（DVD-R / DVD+R 等）不能像 U 盘那样挂载后拷贝，
-        // 沿用 macOS 已验证的 mkisofs + growisofs 链路写入 ISO 会话；
-        // 可擦写介质继续走 UDF 挂载写入。
+        // 沿用 macOS 已验证的 mkisofs + growisofs 链路写入 ISO 会话。
         if (isoDirect || ShouldUseIsoSessions(request.Device))
         {
             await WriteIsoSessionAsync(request, progress, ct);
             return;
         }
+
+        // 可擦写介质（同 mac 2.5.1 口径）：
+        // 空白/待格式化 → ISO 首会话，growisofs -Z 会自己初始化介质；
+        // 已经写满关会话 → 整盘重写（可选读回旧文件 → 擦除 → 整盘重建）。
+        if (request.Device.State is DiscState.Rewritable or DiscState.Blank or DiscState.NeedsFormat)
+        {
+            if (request.Device.State == DiscState.Rewritable)
+                await WriteRewritableAsync(request, progress, ct);
+            else
+                await WriteIsoSessionAsync(request, progress, ct);
+            return;
+        }
+
+        // 其余情况（可擦写且仍可追加）保留旧的 UDF 挂载写入。
 
         long total = ComputeTotalBytes(files);
         string mountPoint = Path.Combine("/mnt",
@@ -445,6 +455,209 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         string[] parts = cparm.Split(',');
         if (parts.Length < 2) return 0;
         return int.TryParse(parts[1].Trim(), out int next) && next > 0 ? next : 0;
+    }
+
+    /// <summary>
+    /// 由 dvd+rw-mediainfo 的解析结果推导盘片状态（与 mac 2.5.1 的 drutil 口径对齐）：
+    /// 空白 → Blank；仍可追加 → ReadyUdf201（历史状态名）；已关闭的可擦写盘 → Rewritable；
+    /// 其余已关闭介质 → NotRewritable（只读）。
+    /// </summary>
+    internal static DiscState StateFromMediaInfo(MediaInfo info, string mediaType)
+    {
+        if (info.Blank) return DiscState.Blank;
+        if (info.Appendable) return DiscState.ReadyUdf201;
+        return MediaSemantics.IsRewritable(mediaType) ? DiscState.Rewritable : DiscState.NotRewritable;
+    }
+
+    /// <summary>cdrecord 原地擦除参数（blank=fast 只清轨道信息，不重写整盘，也不会弹盘）。</summary>
+    internal static IReadOnlyList<string> BuildBlankArguments(string device) =>
+        new[] { "-v", $"dev={device}", "blank=fast", "gracetime=0" };
+
+    /// <summary>整盘擦除：DVD-RW 用 cdrecord blank=fast 原地完成；+RW / RAM 交给 growisofs -Z 自己重建。</summary>
+    private async Task EraseRewritableAsync(string device, string? mediaType, CancellationToken ct)
+    {
+        string media = mediaType ?? string.Empty;
+        if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
+            || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
+        {
+            AppLogger.Info($"整盘重写：{media} 不需要单独擦除，growisofs -Z 会重新初始化介质。");
+            return;
+        }
+
+        string? cdrecord = ResolveBestEffort("cdrecord", "/usr/bin/cdrecord", "/usr/bin/wodim");
+        if (cdrecord is not null)
+        {
+            AppLogger.Info("整盘重写：cdrecord blank=fast 原地擦除（不弹盘）。");
+            using var eraseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            eraseCts.CancelAfter(TimeSpan.FromSeconds(150));
+            var (code, output) = await RunAsync(cdrecord, BuildBlankArguments(device),
+                eraseCts.Token, captureOutput: true).ConfigureAwait(false);
+            if (code == 0)
+            {
+                AppLogger.Info("整盘重写：擦除完成，等待设备释放。");
+                await Task.Delay(3000, ct).ConfigureAwait(false);
+                return;
+            }
+            AppLogger.Info($"整盘重写：cdrecord 擦除失败（exit {code}: {Head(output)}），改用 dvd+rw-format。");
+        }
+
+        string? dvdFormat = ResolveBestEffort("dvd+rw-format", "/usr/bin/dvd+rw-format");
+        if (dvdFormat is not null)
+        {
+            var (code, output) = await RunAsync(dvdFormat, new[] { "-force", device }, ct,
+                ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+            if (code == 0)
+            {
+                await Task.Delay(3000, ct).ConfigureAwait(false);
+                return;
+            }
+            throw new InvalidOperationException(
+                $"整盘擦除失败：{Head(output)}。请换一张盘，或手动 cdrecord blank=fast 擦除后重试。");
+        }
+
+        throw new InvalidOperationException(
+            "整盘擦除失败：系统里没有 cdrecord / dvd+rw-format，无法擦除可擦写光盘。");
+    }
+
+    /// <summary>
+    /// 读回盘上最后一个会话的全部文件到 staging（整盘重写时「保留旧文件」）。
+    /// 用 xorriso 直读：growisofs 关会话后内核块设备在盘尾会直接 EOF，只有 xorriso 能稳定读到。
+    /// </summary>
+    private async Task<int> ReadExistingSessionIntoAsync(string device, string staging,
+        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
+    {
+        var state = MacGrowisofsDriver.QueryMediaState(device);
+        int sessionStart = state is null ? 0 : MacGrowisofsDriver.LastSessionStart(state);
+        AppLogger.Info($"整盘重写：读回旧会话（sbsector={sessionStart}）。");
+
+        string xorriso = ResolveTool("xorriso", "/usr/bin/xorriso", "/bin/xorriso");
+        var (code, output) = await RunAsync(xorriso,
+            new[] { "-indev", device, "-load", "sbsector", sessionStart.ToString(),
+                "-osirrox", "on", "-extract", "/", staging },
+            ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+        if (code != 0)
+        {
+            throw new InvalidOperationException(
+                $"读回旧会话失败（xorriso exit {code}）：{Head(output)}。"
+                + "可以取消「保留旧文件（整盘重写）」后重试。");
+        }
+
+        int count = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Count();
+        progress.Report(Stage(6, "读盘中", $"已读回 {count} 个旧文件", 0, total, sw));
+        return count;
+    }
+
+    /// <summary>
+    /// 可擦写介质整盘重写（对应 mac 2.5.1 的 Rewritable 流程）：
+    /// 读回旧会话（可选）→ 打包 → 原地擦除 → growisofs -Z 整盘重建 → 校验。
+    /// 与 mac 一致：绝不自动开合托盘；只有写完且勾选了「写完后弹出光盘」才弹盘。
+    /// </summary>
+    private async Task WriteRewritableAsync(WriteRequest request, IProgress<WriteProgress> progress,
+        CancellationToken ct)
+    {
+        var files = request.Files;
+        string device = request.Device.DevicePath;
+        if (files.Count == 0) throw new ArgumentException("没有选择要写入的文件。");
+        if (!MacGrowisofsDriver.IsAvailable())
+        {
+            throw new InvalidOperationException(
+                "缺少刻录组件：需要 growisofs 与 mkisofs（麒麟上一般已随 dvd+rw-tools / genisoimage 预装）。");
+        }
+
+        long total = ComputeTotalBytes(files);
+        string volumeLabel = SanitizeLabel(string.IsNullOrWhiteSpace(request.VolumeLabel)
+            ? "SIMPLEBURN"
+            : request.VolumeLabel);
+        string tempRoot = Path.Combine(Path.GetTempPath(),
+            "simpleburn-" + Guid.NewGuid().ToString("N")[..8]);
+        string staging = Path.Combine(tempRoot, "stage");
+        string isoPath = Path.Combine(tempRoot, "session.iso");
+        var sw = Stopwatch.StartNew();
+        var eject = ResolveTool("eject", "/usr/bin/eject", "/bin/eject");
+        bool completed = false;
+
+        try
+        {
+            Directory.CreateDirectory(staging);
+
+            progress.Report(Stage(2, "准备光盘", "卸载自动挂载", 0, total, sw));
+            TryUnmountDevice(device);
+
+            if (request.KeepExistingOnRewrite)
+            {
+                progress.Report(Stage(4, "读盘中", "读回旧会话文件", 0, total, sw));
+                int restored = await ReadExistingSessionIntoAsync(device, staging, progress, sw, total, ct)
+                    .ConfigureAwait(false);
+                AppLogger.Info($"整盘重写：已读回旧会话 {restored} 个文件（保留旧文件）。");
+            }
+            else
+            {
+                AppLogger.Info("整盘重写：不保留旧文件，只打包本次选择的文件。");
+            }
+
+            progress.Report(Stage(8, "整理文件", $"复制 {files.Count} 项到临时目录", 0, total, sw));
+            long copied = 0;
+            CopyInto(files, staging, n =>
+            {
+                copied += n;
+                int pct = total > 0 ? 8 + (int)Math.Clamp(28L * copied / total, 0, 28) : 36;
+                progress.Report(Stage(pct, "整理文件",
+                    $"已整理 {Math.Min(copied, total)}/{total} 字节", copied, total, sw));
+            }, ct);
+
+            if (request.WriteSha256Manifest)
+            {
+                progress.Report(Stage(38, "生成校验清单", "计算 SHA-256", copied, total, sw));
+                int count = await WriteSha256ManifestAsync(staging, ct).ConfigureAwait(false);
+                AppLogger.Info($"已生成 SHA256SUMS.txt（{count} 个文件）。");
+            }
+
+            progress.Report(Stage(42, "生成镜像",
+                request.KeepExistingOnRewrite ? "打包旧文件与本次新文件" : "只打包本次文件", total, total, sw));
+            await MacGrowisofsDriver.BuildIsoAsync(staging, volumeLabel, isoPath,
+                line => AppLogger.Info(line), ct).ConfigureAwait(false);
+
+            progress.Report(Stage(46, "准备介质", "整盘擦除（原地完成，不弹盘）", 0, total, sw));
+            await EraseRewritableAsync(device, request.Device.MediaType, ct).ConfigureAwait(false);
+
+            progress.Report(Stage(50, "刻录光盘", "整盘重写", 0, total, sw));
+            await MacGrowisofsDriver.BurnImageAsync(device, isoPath, request.Speed,
+                progress, line => AppLogger.Info(line), sw, ct,
+                what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
+
+            if (request.VerifyAfterWrite)
+            {
+                progress.Report(Stage(95, "校验", "重新读取盘片状态", total, total, sw));
+                await TryCloseTrayAsync(device).ConfigureAwait(false);
+                bool readable = WaitForDeviceReadable(device);
+                if (!readable) AppLogger.Info("校验提示：写入后设备暂时不可读，先跳过盘片状态比对。");
+                var after = readable ? QueryMediaInfo(device) : null;
+                AppLogger.Info($"整盘重写后会话数：{(after?.Sessions.ToString() ?? "未知")}（预期 1）。");
+
+                var expected = CollectExpectedHashes(staging, ct);
+                if (expected.Count == 0)
+                    AppLogger.Info("校验提示：没有可比对的文件，跳过内容校验。");
+                else
+                    CompareWithDisc(device, 0, expected, progress, sw, total, ct);
+            }
+
+            progress.Report(Stage(100, "完成", "整盘重写完成，光盘可安全取出", total, total, sw));
+            completed = true;
+        }
+        finally
+        {
+            if (completed && request.EjectAfterWrite)
+            {
+                AppLogger.Info("写入完成，弹出光盘。");
+                await RunAsync(eject, new[] { device }, CancellationToken.None, ignoreFailure: true)
+                    .ConfigureAwait(false);
+            }
+            else if (!completed)
+            {
+                AppLogger.Info("写入未完成，保留盘片（不弹出）。");
+            }
+            TryDeleteDirectory(tempRoot);
+        }
     }
 
     /// <summary>
@@ -723,24 +936,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     private void VerifyWrittenSession(string device, string staging, int sessionStart,
         IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
     {
-        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
-        {
-            ct.ThrowIfCancellationRequested();
-            string rel = Path.GetRelativePath(staging, path)
-                .Replace(Path.DirectorySeparatorChar, '/');
-            if (rel == "SHA256SUMS.txt") continue;
-            try
-            {
-                using var stream = File.OpenRead(path);
-                using var sha = System.Security.Cryptography.SHA256.Create();
-                expected[rel] = Convert.ToHexString(sha.ComputeHash(stream));
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Info($"校验准备：跳过 {rel}（{ex.Message}）");
-            }
-        }
+        var expected = CollectExpectedHashes(staging, ct);
 
         if (expected.Count == 0)
         {
@@ -770,6 +966,40 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
             AppLogger.Info($"校验提示：extent 检查跳过（{ex.Message}）。");
         }
 
+        CompareWithDisc(device, sessionStart, expected, progress, sw, total, ct);
+    }
+
+    /// <summary>收集 staging 里每个文件的 SHA-256（相对路径 → 大写十六进制），跳过校验清单本身。</summary>
+    private static Dictionary<string, string> CollectExpectedHashes(string staging, CancellationToken ct)
+    {
+        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+        {
+            ct.ThrowIfCancellationRequested();
+            string rel = Path.GetRelativePath(staging, path)
+                .Replace(Path.DirectorySeparatorChar, '/');
+            if (rel == "SHA256SUMS.txt") continue;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                expected[rel] = Convert.ToHexString(sha.ComputeHash(stream));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Info($"校验准备：跳过 {rel}（{ex.Message}）");
+            }
+        }
+        return expected;
+    }
+
+    /// <summary>
+    /// 把期望哈希与盘上指定会话逐条比对；裸设备读不到（或看不到卷结构）时回退 xorriso 抽取。
+    /// 两者都不可用时只记日志，不把「读不到」判成「写坏了」。
+    /// </summary>
+    private void CompareWithDisc(string device, int sessionStart, Dictionary<string, string> expected,
+        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
+    {
         progress.Report(Stage(96, "校验", $"比对 {expected.Count} 个文件", 0, total, sw));
         IsoSessionReader.VerificationResult result;
         try
