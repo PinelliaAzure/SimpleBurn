@@ -303,6 +303,12 @@ public class CommandArgumentTests
     // ---------- Linux 可擦写盘（整盘重写，口径同 mac 2.5.1）----------
 
     [Fact]
+    public void LinuxDisc_HasIso9660AtHead_MissingDeviceReturnsFalse()
+    {
+        Assert.False(SimpleBurn.Services.LinuxDiscService.HasIso9660AtHead("/dev/definitely-not-a-device"));
+    }
+
+    [Fact]
     public void LinuxDisc_ClearHead_ClearsFirst64KB()
     {
         var args = SimpleBurn.Services.LinuxDiscService.BuildClearHeadArguments("/dev/sr0");
