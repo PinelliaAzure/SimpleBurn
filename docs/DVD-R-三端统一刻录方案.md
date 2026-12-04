@@ -236,3 +236,19 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 - **真机验证（2026-12-04）**：同一张曾被判定写不进去的旧 DVD+RW 与一张新 DVD+RW，用 2.6.10 都能正常整盘重写成功（勾「保留旧文件」）。
 - **mac 侧同类现象**：旧盘在 macOS 上用 `cdrecord blank` 擦除时报 `Sense 0x73 Qual 0x03 (power calibration area error)`，随后 growisofs 报 `already carries isofs`（exit 144）——擦除失败的真实原因被后续错误掩盖，待改进：把擦除失败原因直接透出。
 - 测试 110/110；提交 8d6e2a0（2.6.10）。
+
+## 快照 2026-12-04 · 2.6.13：macOS +RW 整盘重写回归修复
+
+- **回归**：2.6.11/2.6.12 把 +RW 的预擦除整段删掉（当时的判断是「drutil 只会弹盘、growisofs 会自己 pre-format」）。在 macOS 上，这会让 growisofs 在**未擦除**的 +RW 上覆写 0 号扇区，直接 `WRITE@LBA=0h failed with SK=3h/POWER CALIBRATION AREA ERROR`（exit 5）；失败后 USB 光驱还可能掉线，后续调用报 `unexpected errno:No such file or directory`。
+- **真机验证（2026-12-04，MacBook Air + 扩展坞 + HL-DT-ST DVDRAM DB65SL1）**：
+
+  ```text
+  drutil -drive external erase quick   → RW Eraser … Erase completed.
+  drutil status                        → Space Free 4.70GB / Writability: blank
+  growisofs -Z /dev/rdiskN=<img>       → 4.1x / flushing cache / writing lead-out（成功）
+  ```
+
+  装机后新旧两张 DVD+RW 的整盘重写均成功（用户确认）。
+- **修复**：恢复 `cdrecord 原地擦除 → 失败回退 drutil 擦除（会弹盘，塞回后自动继续）→ growisofs 写空白盘`；pty 确认路径保留为最后兜底；`WaitForMediaAsync` 等塞回最多 480 次。
+- **教训**：mac 上 +RW 的擦除不能省。drutil 是 macOS 可用的擦除路径，弹盘是它的固定行为，不是故障；Linux 上由 growisofs/光驱完成的 +RW 复位，在 mac 上必须显式执行。
+- 测试 110/110；提交 9732123；产物 `dist/macos/SimpleBurn-2.6.13-osx-arm64.dmg`、`dist/linux/SimpleBurn-2.6.13-linux-arm64.tar.gz`、`dist/linux/simpleburn_2.6.13_arm64.deb`。
