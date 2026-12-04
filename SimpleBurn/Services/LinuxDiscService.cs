@@ -473,6 +473,13 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     internal static IReadOnlyList<string> BuildBlankArguments(string device) =>
         new[] { "-v", $"dev={device}", "blank=fast", "gracetime=0" };
 
+    /// <summary>
+    /// 可擦写盘（+RW / RAM）整盘重写前清掉盘头 64KB：growisofs -Z 的非交互保护会检查
+    /// sector 16 附近的 ISO9660，留着就会 FATAL "already carries isofs"。
+    /// </summary>
+    internal static IReadOnlyList<string> BuildClearHeadArguments(string device) =>
+        new[] { "if=/dev/zero", $"of={device}", "bs=32768", "count=2" };
+
     /// <summary>整盘擦除（文案与 mac 的 TryEraseInPlaceAsync 对齐）：DVD-RW 用 cdrecord blank=fast
     /// 原地完成，不弹盘；+RW / RAM 交给 growisofs -Z 重新初始化。</summary>
     private async Task EraseRewritableAsync(string device, string? mediaType,
@@ -482,7 +489,19 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
-            AppLogger.Info("DVD+RW：跳过擦除（该操作会强制弹盘），改由后续写入整盘重建。");
+            // growisofs(1)：盘头若还带着 ISO9660，-Z 在非交互环境会直接 FATAL "already carries isofs"。
+            // 官方给非交互场景的建议就是先把前 64KB 清零，随后 -Z 会整盘覆写。
+            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
+            if (dd is null)
+                throw new InvalidOperationException("整盘重写失败：系统里没有 dd，无法清除盘头。");
+            AppLogger.Info("整盘重写：清除盘头（前 64KB），允许非交互整盘覆写。");
+            var (clearCode, clearOutput) = await RunAsync(dd, BuildClearHeadArguments(device),
+                ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+            if (clearCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"清除盘头失败（dd exit {clearCode}）：{Head(clearOutput)}。请换一张盘重试。");
+            }
             return;
         }
 

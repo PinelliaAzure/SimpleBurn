@@ -303,6 +303,24 @@ public class CommandArgumentTests
     // ---------- Linux 可擦写盘（整盘重写，口径同 mac 2.5.1）----------
 
     [Fact]
+    public void LinuxDisc_ClearHead_ClearsFirst64KB()
+    {
+        var args = SimpleBurn.Services.LinuxDiscService.BuildClearHeadArguments("/dev/sr0");
+        Assert.Contains("if=/dev/zero", args);
+        Assert.Contains("of=/dev/sr0", args);
+        Assert.Contains("bs=32768", args);
+        Assert.Contains("count=2", args);
+    }
+
+    [Fact]
+    public void LinuxDisc_BlankArguments_FastBlankOnDevice()
+    {
+        var args = SimpleBurn.Services.LinuxDiscService.BuildBlankArguments("/dev/sr0");
+        Assert.Contains("dev=/dev/sr0", args);
+        Assert.Contains("blank=fast", args);
+    }
+
+    [Fact]
     public void LinuxDisc_ClosedRewritable_MapsToRewritable()
     {
         var info = new LinuxDiscService.MediaInfo("DVD-RW Sequential", 3, Blank: false, Appendable: false);
