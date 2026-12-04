@@ -226,24 +226,13 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
 
                 if (rewriting)
                 {
-                    // DVD+RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），必须先重置。
-                    // +RW 的「擦除」在部分光驱上会触发 PCA 校准失败（cdrecord: Cannot blank DVD+RW
-                    // media with non Ricoh based drive），而且失败的 blank 会让后续 growisofs 也在
-                    // 起始轨 OPC 失败。Linux 端实测正确做法是：完全不预擦除，交给 growisofs -Z
-                    // 自己 pre-format（非交互被拒时用 pty 预答 y 确认）。
-                    bool plusRwMedia = request.Device.MediaType.Contains("+RW", StringComparison.OrdinalIgnoreCase);
-                    bool erasedInPlace = false;
-                    string? eraseDetail = null;
-                    if (plusRwMedia)
-                    {
-                        AppLogger.Info("DVD+RW：跳过预擦除，写入时由 growisofs 自行 pre-format（不会弹出光盘）。");
-                        progress.Report(Stage(43, "擦除光盘", "写入时重置光盘（不会弹出）", total, total, sw));
-                    }
-                    else
-                    {
-                        progress.Report(Stage(43, "擦除光盘", "清除旧数据（原地擦除，光盘不会弹出）", total, total, sw));
-                        (erasedInPlace, eraseDetail) = await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
-                    }
+                    // DVD+RW/-RW 不能原地覆盖已有 ISO（growisofs 报 already carries isofs），
+                    // 必须先真正擦除。2.6.11/2.6.12 曾对 +RW 跳过擦除、直接让 growisofs 覆写，
+                    // 结果在本机 USB 光驱上起始轨 OPC 校准失败（PCA error），属于回归，已恢复：
+                    // 先 cdrecord 原地擦除（不弹盘）；失败再退回 drutil（会弹盘，装回后继续）。
+                    progress.Report(Stage(43, "擦除光盘", "清除旧数据（原地擦除，光盘不会弹出）", total, total, sw));
+                    (bool erasedInPlace, string? eraseDetail) =
+                        await TryEraseInPlaceAsync(block, TimeSpan.FromSeconds(150), ct).ConfigureAwait(false);
                     if (erasedInPlace)
                     {
                         // cdrecord blank 退出后设备还会忙几秒（独占锁未释放），
@@ -253,18 +242,13 @@ public sealed class MacOsDiscService : UdfWriterBase, IDiscService
                         AppLogger.Info("原地擦除完成：光盘已清空，光驱已就绪，直接继续刻录。");
                         progress.Report(Stage(43, "擦除完成", "光盘已清空，继续写入", total, total, sw));
                     }
-                    else if (plusRwMedia)
-                    {
-                        // drutil erase quick 对 DVD+RW 只会弹盘、并不清数据，失败原因也会被后面的
-                        // growisofs "already carries isofs" 掩盖。这里不弹盘，直接交给 growisofs
-                        // 自己 pre-format（BurnIndependentWithRetryAsync 里的 pty 确认路径）。
-                        AppLogger.Info($"DVD+RW：cdrecord 原地擦除失败（{eraseDetail}），跳过 drutil 擦除，改由 growisofs 自行 pre-format。");
-                        progress.Report(Stage(43, "擦除光盘", "改由写入时重置光盘（不会弹出）", total, total, sw));
-                    }
                     else
                     {
+                        AppLogger.Info($"原地擦除未成功（{eraseDetail}），改用 drutil 擦除（会弹出光盘）。");
                         progress.Report(Stage(43, "擦除光盘", "清除旧数据（drutil 擦除，完成后光盘会自动弹出）", total, total, sw));
-                        await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct).ConfigureAwait(false);
+                        await RunAsync(Drutil, new[] { "-drive", driveIndex, "erase", "quick" }, ct,
+                                ignoreFailure: true)
+                            .ConfigureAwait(false);
                         progress.Report(Stage(44, "等待光盘", "请把光盘重新放入光驱，放入后会自动继续…", total, total, sw));
                         (block, raw) = await WaitForMediaAsync(block, raw, driveIndex, ct, attempts: 480).ConfigureAwait(false);
                     }
