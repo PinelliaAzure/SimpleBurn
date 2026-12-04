@@ -474,11 +474,12 @@ internal static class MacGrowisofsDriver
     /// 但它只在交互环境才询问；用 BSD script 给一个 pty 并预答 y，growisofs 就会
     /// 自己 pre-format（+RW 的复位）后覆写。可擦写盘整盘重写时作为擦除失败的兜底。
     /// </summary>
-    internal static async Task<bool> BurnImageWithConfirmAsync(string rawDevice, string isoPath, int speed,
+    /// <returns>null 表示成功；否则返回可直接展示给用户的失败原因。</returns>
+    internal static async Task<string?> BurnImageWithConfirmAsync(string rawDevice, string isoPath, int speed,
         Action<string> logLine, CancellationToken ct)
     {
         const string ScriptTool = "/usr/bin/script";
-        if (!File.Exists(ScriptTool)) return false;
+        if (!File.Exists(ScriptTool)) return "系统缺少 /usr/bin/script，无法走带确认的写入路径";
 
         string growisofs = ResolveTool(GrowisofsTool);
         var psi = new ProcessStartInfo(ScriptTool)
@@ -499,22 +500,26 @@ internal static class MacGrowisofsDriver
 
         logLine($"growisofs 拒绝非交互覆写，改用带确认的写入（pty，自动答 y）：{rawDevice}={isoPath}");
         using var p = Process.Start(psi);
-        if (p is null) return false;
+        if (p is null) return "无法启动带确认写入进程";
         try
         {
-            await p.StandardInput.WriteAsync("y\ny\n").ConfigureAwait(false);
+            await p.StandardInput.WriteAsync("y\ny\ny\n").ConfigureAwait(false);
             await p.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             string stdout = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
             string stderr = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
             await p.WaitForExitAsync(ct).ConfigureAwait(false);
-            if (p.ExitCode != 0)
-                logLine($"带确认写入退出码 {p.ExitCode}：{(stderr + " " + stdout).Trim()}");
-            return p.ExitCode == 0;
+            string combined = (stderr + " " + stdout).Trim();
+            if (p.ExitCode == 0
+                && !combined.Contains("FATAL", StringComparison.OrdinalIgnoreCase)
+                && !combined.Contains("write failed", StringComparison.OrdinalIgnoreCase))
+                return null;
+            logLine($"带确认写入失败（退出码 {p.ExitCode}）：{combined}");
+            return $"growisofs 带确认写入失败（退出码 {p.ExitCode}）：{Shorten(combined)}";
         }
         catch (Exception ex)
         {
             logLine($"带确认写入异常：{ex.Message}");
-            return false;
+            return $"growisofs 带确认写入异常：{ex.Message}";
         }
     }
 
@@ -730,5 +735,12 @@ internal static class MacGrowisofsDriver
     {
         var m = Regex.Match(text, pattern);
         return m.Success && int.TryParse(m.Groups[1].Value, out int value) ? value : 0;
+    }
+
+    private static string Shorten(string text, int max = 220)
+    {
+        text = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        return text.Length <= max ? text : text[..max] + "…";
     }
 }
