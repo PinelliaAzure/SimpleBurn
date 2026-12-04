@@ -480,6 +480,22 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     internal static IReadOnlyList<string> BuildClearHeadArguments(string device) =>
         new[] { "if=/dev/zero", $"of={device}", "bs=32768", "count=2" };
 
+    /// <summary>盘头扇区 16 的前 6 字节（十六进制），用于日志判断 growisofs 会不会拒绝。</summary>
+    internal static string ReadHeadSignatureHex(string device)
+    {
+        try
+        {
+            using var fs = File.OpenRead(device);
+            var buf = new byte[6];
+            fs.Seek(16L * 2048, SeekOrigin.Begin);
+            return fs.Read(buf, 0, 6) == 6 ? Convert.ToHexString(buf).ToLowerInvariant() : "read-failed";
+        }
+        catch (Exception)
+        {
+            return "unreadable";
+        }
+    }
+
     /// <summary>读盘头扇区 16，判断上面是否还挂着 ISO9660 卷描述符（growisofs -Z 的非交互保护）。</summary>
     internal static bool HasIso9660AtHead(string device)
     {
@@ -508,17 +524,39 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
-            // growisofs(1)：盘上已有 ISO9660 时，-Z 在非交互环境下会 FATAL "already carries isofs"。
-            // +RW 的「格式化」会重建 lead-in（盘上不再有卷结构），是官方推荐的非交互预处理方式。
+            // growisofs(1)：盘上已有 ISO9660 时，-Z 在非交互环境会 FATAL "already carries isofs"。
+            // 官方建议的预处理是「重新格式化或清掉前 64KB」。注意：+RW 的 dvd+rw-format -force
+            // 只重建 lead-in，盘面数据仍在（实测无效），所以先清盘头，再按需真正 blank。
+            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
+            if (dd is null)
+                throw new InvalidOperationException("整盘重写失败：系统里没有 dd，无法清除盘头。");
+
+            AppLogger.Info($"整盘重写：清除盘头（前 64KB，当前扇区 16 = {ReadHeadSignatureHex(device)}）。");
+            var (clearCode, clearOutput) = await RunAsync(dd, BuildClearHeadArguments(device),
+                ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+            if (clearCode != 0)
+            {
+                AppLogger.Info($"整盘重写：dd 清盘头失败（exit {clearCode}: {Head(clearOutput)}），改用 dvd+rw-format -blank=fast。");
+            }
+            else if (!HasIso9660AtHead(device))
+            {
+                AppLogger.Info($"整盘重写：盘头已清除（扇区 16 = {ReadHeadSignatureHex(device)}），允许非交互整盘覆写。");
+                return;
+            }
+            else
+            {
+                AppLogger.Info($"整盘重写：清盘头后扇区 16 仍是 {ReadHeadSignatureHex(device)}，改用 dvd+rw-format -blank=fast。");
+            }
+
             string? dvdFormatTool = ResolveBestEffort("dvd+rw-format", "/usr/bin/dvd+rw-format");
             if (dvdFormatTool is not null)
             {
-                AppLogger.Info("整盘重写：重新格式化可擦写盘（dvd+rw-format -force，原地完成，光盘不会弹出）。");
+                AppLogger.Info("整盘重写：dvd+rw-format -blank=fast 真正擦除可擦写盘（原地完成，光盘不会弹出）。");
                 using var fmtCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 fmtCts.CancelAfter(TimeSpan.FromSeconds(300));
-                var (fmtCode, fmtOutput) = await RunAsync(dvdFormatTool, new[] { "-force", device },
+                var (fmtCode, fmtOutput) = await RunAsync(dvdFormatTool, new[] { "-blank=fast", device },
                     fmtCts.Token, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-                if (fmtCode == 0)
+                if (fmtCode == 0 && !HasIso9660AtHead(device))
                 {
                     progress.Report(Stage(43, "擦除完成", "光盘已清空，等待光驱就绪…", total, total, sw));
                     await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
@@ -526,27 +564,12 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                     progress.Report(Stage(43, "擦除完成", "光盘已清空，继续写入", total, total, sw));
                     return;
                 }
-                AppLogger.Info($"整盘重写：dvd+rw-format 失败（exit {fmtCode}: {Head(fmtOutput)}），改为清除盘头。");
+                AppLogger.Info($"整盘重写：dvd+rw-format -blank 未清除旧文件系统（exit {fmtCode}，扇区 16 = {ReadHeadSignatureHex(device)}）。");
             }
 
-            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
-            if (dd is null)
-                throw new InvalidOperationException("整盘重写失败：系统里没有 dd，无法清除盘头。");
-            AppLogger.Info("整盘重写：清除盘头（前 64KB），允许非交互整盘覆写。");
-            var (clearCode, clearOutput) = await RunAsync(dd, BuildClearHeadArguments(device),
-                ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-            if (clearCode != 0)
-            {
-                throw new InvalidOperationException(
-                    $"清除盘头失败（dd exit {clearCode}）：{Head(clearOutput)}。请换一张盘重试。");
-            }
-            if (HasIso9660AtHead(device))
-            {
-                throw new InvalidOperationException(
-                    "光盘盘头仍然带着 ISO9660，growisofs 会拒绝非交互整盘覆写。"
-                    + "请手动执行 dvd+rw-format -force /dev/sr0 后重试，或换一张盘。");
-            }
-            return;
+            throw new InvalidOperationException(
+                $"这张 +RW 盘无法清空旧文件系统（扇区 16 = {ReadHeadSignatureHex(device)}）。"
+                + "请手动执行 sudo dvd+rw-format -blank=fast /dev/sr0，或换一张盘。");
         }
 
         string? cdrecord = ResolveBestEffort("cdrecord", "/usr/bin/cdrecord", "/usr/bin/wodim");
