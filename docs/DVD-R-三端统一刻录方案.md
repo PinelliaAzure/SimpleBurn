@@ -225,3 +225,14 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 - **托盘**：整条链路不自动开合托盘，只有写完且勾选「写完后弹出光盘」才弹；失败保留盘片。
 - **测试**：新增 `StateFromMediaInfo` 四个映射用例 + `BuildBlankArguments` 断言，104/104 通过。
 - 真机验证项（待用户执行）：DVD+RW / DVD-RW 各一张——保留旧文件重写、清除旧文件重写、重写后会话数为 1。
+
+## 快照 2026-12-04 · 2.6.10：Linux +RW 整盘重写真机跑通（未提交登记补记）
+
+- **2.6.7–2.6.10 的弯路**（都已回退或修正）：曾试图用 `dd` 清盘头、`dvd+rw-format -force/-blank=full` 清 +RW，并在 2.6.8/2.6.9 依据 `BG Format Status: suspended` 做自动格式化与恢复。真机证明：
+  - `dvd+rw-format -force` 对已有数据的 +RW 只打印 `formatting 0.0` 就返回，数据与状态都不变；`-blank=full` 对 +RW 直接 `illegal command-line option for this media`。
+  - **`BG Format Status: suspended` 是 +RW 的正常状态**——刚用 growisofs 写成功的新盘也显示 suspended，不能当故障判据（2.6.10 已删掉相关判断与自动格式化）。
+  - 手动 `dd` 写 LBA 0 会让盘面停在半写状态，反而让后续 growisofs 在起始轨 OPC 失败。
+- **最终方案**：+RW 不碰盘面 → `growisofs -Z` 覆写；非交互环境 growisofs 遇「盘上已有 ISO9660」会 `FATAL`，此时用 util-linux `script` 分配 pty 并预答 `y`（`BurnImageWithConfirmAsync`），等价用户手动确认，growisofs 会自己完成 pre-format/blank；OPC 或介质错误再按 自动→1x→2x 降速重试。
+- **真机验证（2026-12-04）**：同一张曾被判定写不进去的旧 DVD+RW 与一张新 DVD+RW，用 2.6.10 都能正常整盘重写成功（勾「保留旧文件」）。
+- **mac 侧同类现象**：旧盘在 macOS 上用 `cdrecord blank` 擦除时报 `Sense 0x73 Qual 0x03 (power calibration area error)`，随后 growisofs 报 `already carries isofs`（exit 144）——擦除失败的真实原因被后续错误掩盖，待改进：把擦除失败原因直接透出。
+- 测试 110/110；提交 8d6e2a0（2.6.10）。
