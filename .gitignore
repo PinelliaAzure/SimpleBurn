@@ -9,3 +9,6 @@ tokens.md
 github_pat_*
 *.pat
 .tmp/
+# 会话原始备份（本机留档，体积大不入库）
+docs/AI对话记录/会话归档/_raw/
+
