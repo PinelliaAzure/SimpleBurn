@@ -522,62 +522,10 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// 等 +RW 的后台格式化跑完：只轮询 mediainfo（读命令不会打断后台格式化），
     /// 期间绝不写盘。15 分钟仍未完成就如实记录，交给后续写入报错。
     /// </summary>
-    private static async Task<bool> WaitForBackgroundFormatAsync(string device,
-        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
-    {
-        const int maxAttempts = 24; // 24 × 5s = 2 分钟；卡死的盘再等也不会恢复，早点交给用户
-        for (int attempt = 0; attempt < maxAttempts; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-            string status = ParseBackgroundFormatStatus(QueryMediaInfoText(device));
-            bool stillFormatting = status.Contains("suspended", StringComparison.OrdinalIgnoreCase)
-                                   || status.Contains("in progress", StringComparison.OrdinalIgnoreCase);
-            if (!stillFormatting)
-            {
-                AppLogger.Info($"整盘重写：后台格式化完成（BG Format Status = {status}）。");
-                ReportEraseDone(progress, sw, total);
-                return true;
-            }
-
-            if (attempt % 6 == 0)
-                AppLogger.Info($"整盘重写：等待后台格式化（{status}），已等 {attempt * 5} 秒。");
-            progress.Report(Stage(43, "擦除光盘", $"后台格式化中（{status}）", 0, total, sw));
-            await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-        }
-
-        AppLogger.Info("整盘重写：后台格式化等待超时（2 分钟），盘仍停在格式化中；不再等待。");
-        return false;
-    }
-
     /// <summary>
     /// 写入因 OPC 失败后的恢复尝试：仅当盘的后台格式化确实挂在 suspended / in progress 时，
     /// 才重启格式化并等它完成（最多 2 分钟）。返回 true 表示状态已恢复，可重试写入。
     /// </summary>
-    private static async Task<bool> TryRepairBackgroundFormatAsync(string device,
-        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
-    {
-        string status = ParseBackgroundFormatStatus(QueryMediaInfoText(device));
-        bool stuck = status.Contains("suspended", StringComparison.OrdinalIgnoreCase)
-                     || status.Contains("in progress", StringComparison.OrdinalIgnoreCase);
-        if (!stuck) return false;
-
-        AppLogger.Info($"整盘重写：写入失败后检查到 +RW 后台格式化停在「{status}」，尝试恢复。");
-        progress.Report(Stage(43, "擦除光盘", "恢复被中断的格式化（原地进行，光盘不会弹出）", 0, total, sw));
-        try
-        {
-            string fmt = ResolveTool("dvd+rw-format", "/usr/bin/dvd+rw-format");
-            var (code, output) = RunCapture(fmt, $"-force {device}");
-            AppLogger.Info($"整盘重写：dvd+rw-format -force 退出码 {code}（{Head(output)}）");
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Info($"整盘重写：dvd+rw-format 不可用（{ex.Message}）。");
-            return false;
-        }
-
-        return await WaitForBackgroundFormatAsync(device, progress, sw, total, ct).ConfigureAwait(false);
-    }
-
     private static void ReportEraseDone(IProgress<WriteProgress> progress, Stopwatch sw, long total)
     {
         progress.Report(Stage(43, "擦除完成", "光盘已清空，等待光驱就绪…", total, total, sw));
@@ -644,13 +592,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
-            // 注意：+RW 的 "BG Format Status: suspended" 不是可靠的故障信号（growisofs 写完也可能
-            // 显示它），所以这里绝不主动格式化（那会先清掉盘上数据）。只在真正写入失败后，
-            // 由 BurnRewritableWithRetryAsync 尝试一次「恢复后台格式化」。
-            string bgStatus = ParseBackgroundFormatStatus(QueryMediaInfoText(device));
-            if (bgStatus.Length > 0)
-                AppLogger.Info($"整盘重写：+RW 后台格式化状态 = {bgStatus}");
-
+            // 注意：+RW 的 "BG Format Status: suspended" 是正常状态（刚写好的健康盘也显示 suspended），
+            // 不能当故障信号；这里绝不主动格式化（那会先清掉盘上数据），只交给 growisofs 覆写。
             // DVD+RW 没有 blank 语义，format 只刷新 lead-in、不清数据区；它靠 growisofs -Z
             // 就地覆写。手动 dd 清盘头会把盘面写到半途（留下不完整轨道），反而让后续
             // growisofs 在起始轨做功率校准时报错，所以这里不碰盘面，只记录状态供排障；
@@ -747,49 +690,33 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// 整盘重写写入：内圈功率校准（OPC）失败/介质错误时自动降速重试；全部失败给媒体级提示。
     /// </summary>
     private static async Task BurnRewritableWithRetryAsync(string device, string isoPath, int requestedSpeed,
-        IProgress<WriteProgress> progress, Stopwatch sw, long total, CancellationToken ct)
+        IProgress<WriteProgress> progress, Stopwatch sw, CancellationToken ct)
     {
         var speeds = (requestedSpeed > 0 ? new[] { requestedSpeed, 1, 2 } : new[] { 0, 1, 2 })
             .Distinct().ToArray();
         Exception? last = null;
-        bool repaired = false;
         foreach (int speed in speeds)
         {
-            for (int attempt = 0; attempt < 2; attempt++)
+            try
             {
-                try
-                {
-                    await MacGrowisofsDriver.BurnImageAsync(device, isoPath, speed,
-                        progress, line => AppLogger.Info(line), sw, ct,
-                        what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
-                    return;
-                }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("already carries isofs", StringComparison.OrdinalIgnoreCase))
-                {
-                    last = ex;
-                    AppLogger.Info("整盘重写：growisofs 以「盘上已有 ISO9660」拒绝非交互覆写，改用带确认的写入方式重试。");
-                    if (await BurnImageWithConfirmAsync(device, isoPath, speed, ct).ConfigureAwait(false))
-                        return;
-                }
-                catch (InvalidOperationException ex) when (IsMediaCalibrationFailure(ex.Message))
-                {
-                    last = ex;
-                    // 第一次校准失败：如果是盘的后台格式化卡住，先恢复格式化再用同一速度重试一次；
-                    // 恢复不了（或已恢复过）才降速。
-                    if (!repaired && await TryRepairBackgroundFormatAsync(device, progress, sw, total, ct).ConfigureAwait(false))
-                    {
-                        repaired = true;
-                        AppLogger.Info("整盘重写：后台格式化已恢复，用同一速度再试一次。");
-                        await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    AppLogger.Info($"整盘重写：{(speed <= 0 ? "自动速度" : $"{speed}x")} 写入失败（{Head(ex.Message)}），降速重试。");
-                    break;
-                }
+                await MacGrowisofsDriver.BurnImageAsync(device, isoPath, speed,
+                    progress, line => AppLogger.Info(line), sw, ct,
+                    what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
+                return;
             }
-
-            await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+            catch (InvalidOperationException ex) when (ex.Message.Contains("already carries isofs", StringComparison.OrdinalIgnoreCase))
+            {
+                last = ex;
+                AppLogger.Info("整盘重写：growisofs 以「盘上已有 ISO9660」拒绝非交互覆写，改用带确认的写入方式重试。");
+                if (await BurnImageWithConfirmAsync(device, isoPath, speed, ct).ConfigureAwait(false))
+                    return;
+            }
+            catch (InvalidOperationException ex) when (IsMediaCalibrationFailure(ex.Message))
+            {
+                last = ex;
+                AppLogger.Info($"整盘重写：{(speed <= 0 ? "自动速度" : $"{speed}x")} 写入失败（{Head(ex.Message)}），降速重试。");
+                await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+            }
         }
 
         throw new InvalidOperationException(
@@ -927,7 +854,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 .ConfigureAwait(false);
 
             progress.Report(Stage(45, "刻录光盘", "整盘重写（旧文件 + 本次文件）", 0, total, sw));
-            await BurnRewritableWithRetryAsync(device, isoPath, request.Speed, progress, sw, total, ct)
+            await BurnRewritableWithRetryAsync(device, isoPath, request.Speed, progress, sw, ct)
                 .ConfigureAwait(false);
 
             if (request.VerifyAfterWrite)
