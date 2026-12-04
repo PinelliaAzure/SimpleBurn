@@ -478,7 +478,7 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     /// sector 16 附近的 ISO9660，留着就会 FATAL "already carries isofs"。
     /// </summary>
     internal static IReadOnlyList<string> BuildClearHeadArguments(string device) =>
-        new[] { "if=/dev/zero", $"of={device}", "bs=32768", "count=2" };
+        new[] { "if=/dev/zero", $"of={device}", "bs=32768", "count=2", "conv=fsync" };
 
     /// <summary>盘头扇区 16 的前 6 字节（十六进制），用于日志判断 growisofs 会不会拒绝。</summary>
     internal static string ReadHeadSignatureHex(string device)
@@ -562,62 +562,52 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
-            // 背景：growisofs(1) 规定「盘上已有 ISO9660 时，-Z 在非交互环境直接 FATAL
-            // already carries isofs」，官方建议非交互场景先重新格式化。+RW 重写失败的两条实测教训：
-            //   1) dvd+rw-format -force 只重建 lead-in，盘头 64KB 的旧卷描述符可以原样留着；
-            //   2) 格式化后光驱可能仍在后台格式化，立刻读盘会读到旧内容。
-            // 所以擦除后必须用 mediainfo（SCSI 直读，不受块设备缓存影响）等到盘片真的 blank 再写。
+            // DVD+RW 没有「blank」语义：format 只刷新 lead-in，数据区仍在（实测 mediainfo 仍是
+            // sessions=1）。它靠 growisofs -Z 就地覆写；唯一障碍是 growisofs(1) 对「盘头仍是
+            // ISO9660」的非交互拒绝（FATAL: already carries isofs），官方建议先清前 64KB。
+            // 所以这里只做「清盘头 + 回读校验」，清不掉也继续交给 growisofs 尝试，绝不假装擦除成功。
+            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
             string? dvdFormatTool = ResolveBestEffort("dvd+rw-format", "/usr/bin/dvd+rw-format");
+
+            async Task<bool> ClearHeadAsync(string why)
+            {
+                if (dd is null) return false;
+                AppLogger.Info($"整盘重写：{why}清除盘头（前 64KB，当前扇区 16 = {ReadHeadSignatureHex(device)}）。");
+                var (code, output) = await RunAsync(dd, BuildClearHeadArguments(device),
+                    ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
+                bool cleared = code == 0 && !HasIso9660AtHead(device);
+                AppLogger.Info($"整盘重写：清盘头退出码 {code}，扇区 16 = {ReadHeadSignatureHex(device)}"
+                               + (cleared ? "（已清除）" : "（仍是旧卷结构）"));
+                if (!cleared && output.Length > 0)
+                    AppLogger.Info($"整盘重写：dd 输出：{Head(output)}");
+                return cleared;
+            }
+
+            if (await ClearHeadAsync("直接").ConfigureAwait(false))
+            {
+                ReportEraseDone(progress, sw, total);
+                return;
+            }
+
             if (dvdFormatTool is not null)
             {
-                AppLogger.Info($"整盘重写：重新格式化可擦写盘（dvd+rw-format -force，当前扇区 16 = {ReadHeadSignatureHex(device)}）。");
+                AppLogger.Info("整盘重写：dvd+rw-format -force 刷新可擦写盘（原地完成，光盘不会弹出）。");
                 using var fmtCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 fmtCts.CancelAfter(TimeSpan.FromSeconds(300));
                 var (fmtCode, fmtOutput) = await RunAsync(dvdFormatTool, new[] { "-force", device },
                     fmtCts.Token, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
                 AppLogger.Info($"整盘重写：dvd+rw-format -force 退出码 {fmtCode}（{Head(fmtOutput)}）。");
-                if (await WaitUntilBlankAsync(device, ct, 180).ConfigureAwait(false))
-                {
-                    ReportEraseDone(progress, sw, total);
-                    return;
-                }
             }
 
-            if (dvdFormatTool is not null)
+            if (await ClearHeadAsync("格式化后").ConfigureAwait(false))
             {
-                AppLogger.Info("整盘重写：dvd+rw-format -blank=fast 真正擦除可擦写盘（原地完成，光盘不会弹出）。");
-                using var blankCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                blankCts.CancelAfter(TimeSpan.FromSeconds(300));
-                var (blankCode, blankOutput) = await RunAsync(dvdFormatTool, new[] { "-blank=fast", device },
-                    blankCts.Token, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-                AppLogger.Info($"整盘重写：dvd+rw-format -blank=fast 退出码 {blankCode}（{Head(blankOutput)}）。");
-                if (await WaitUntilBlankAsync(device, ct, 180).ConfigureAwait(false))
-                {
-                    ReportEraseDone(progress, sw, total);
-                    return;
-                }
+                ReportEraseDone(progress, sw, total);
+                return;
             }
 
-            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
-            if (dd is not null)
-            {
-                AppLogger.Info("整盘重写：清除盘头（前 64KB）后再试。");
-                var (clearCode, clearOutput) = await RunAsync(dd, BuildClearHeadArguments(device),
-                    ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-                AppLogger.Info($"整盘重写：dd 退出码 {clearCode}（{Head(clearOutput)}），扇区 16 = {ReadHeadSignatureHex(device)}。");
-                if (await WaitUntilBlankAsync(device, ct, 60).ConfigureAwait(false))
-                {
-                    ReportEraseDone(progress, sw, total);
-                    return;
-                }
-            }
-
-            var cur = QueryMediaInfo(device);
-            throw new InvalidOperationException(
-                "这张可擦写盘擦除后仍然不是空白状态"
-                + $"（mediainfo：media={(cur?.MediaType ?? "?")} blank={cur?.Blank} sessions={cur?.Sessions} appendable={cur?.Appendable}；"
-                + $"扇区 16 = {ReadHeadSignatureHex(device)}）。"
-                + "请手动执行 sudo dvd+rw-format -force /dev/sr0 后重试，或换一张盘。");
+            AppLogger.Info("整盘重写：盘头未能清除，仍交给 growisofs 尝试整盘覆写（若被拒绝会给出明确提示）。");
+            ReportEraseDone(progress, sw, total);
+            return;
         }
 
         string? cdrecord = ResolveBestEffort("cdrecord", "/usr/bin/cdrecord", "/usr/bin/wodim");
@@ -704,6 +694,42 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
     }
 
     /// <summary>
+    /// 整盘重写写入：内圈功率校准（OPC）失败/介质错误时自动降速重试；全部失败给媒体级提示。
+    /// </summary>
+    private static async Task BurnRewritableWithRetryAsync(string device, string isoPath, int requestedSpeed,
+        IProgress<WriteProgress> progress, Stopwatch sw, CancellationToken ct)
+    {
+        var speeds = (requestedSpeed > 0 ? new[] { requestedSpeed, 1, 2 } : new[] { 0, 1, 2 })
+            .Distinct().ToArray();
+        Exception? last = null;
+        foreach (int speed in speeds)
+        {
+            try
+            {
+                await MacGrowisofsDriver.BurnImageAsync(device, isoPath, speed,
+                    progress, line => AppLogger.Info(line), sw, ct,
+                    what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
+                return;
+            }
+            catch (InvalidOperationException ex) when (IsMediaCalibrationFailure(ex.Message))
+            {
+                last = ex;
+                AppLogger.Info($"整盘重写：{(speed <= 0 ? "自动速度" : $"{speed}x")} 写入失败（{Head(ex.Message)}），降速重试。");
+                await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+            }
+        }
+
+        throw new InvalidOperationException(
+            "这张光盘内圈的写入功率校准（OPC）持续失败——通常是盘片已损坏、寿命到或与光驱不兼容。"
+            + "请换一张新的 +RW / -RW 再试。最后错误：" + Head(last?.Message ?? string.Empty));
+    }
+
+    private static bool IsMediaCalibrationFailure(string message) =>
+        message.Contains("POWER CALIBRATION", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("MEDIUM ERROR", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("Input/output error", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// 可擦写介质整盘重写（对应 mac 2.5.1 的 Rewritable 流程）：
     /// 读回旧会话（可选）→ 打包 → 原地擦除 → growisofs -Z 整盘重建 → 校验。
     /// 与 mac 一致：绝不自动开合托盘；只有写完且勾选了「写完后弹出光盘」才弹盘。
@@ -782,9 +808,8 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                 .ConfigureAwait(false);
 
             progress.Report(Stage(45, "刻录光盘", "整盘重写（旧文件 + 本次文件）", 0, total, sw));
-            await MacGrowisofsDriver.BurnImageAsync(device, isoPath, request.Speed,
-                progress, line => AppLogger.Info(line), sw, ct,
-                what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
+            await BurnRewritableWithRetryAsync(device, isoPath, request.Speed, progress, sw, ct)
+                .ConfigureAwait(false);
 
             if (request.VerifyAfterWrite)
             {
