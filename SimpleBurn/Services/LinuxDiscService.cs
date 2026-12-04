@@ -562,50 +562,11 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         if (media.Contains("DVD+RW", StringComparison.OrdinalIgnoreCase)
             || media.Contains("DVD-RAM", StringComparison.OrdinalIgnoreCase))
         {
-            // DVD+RW 没有「blank」语义：format 只刷新 lead-in，数据区仍在（实测 mediainfo 仍是
-            // sessions=1）。它靠 growisofs -Z 就地覆写；唯一障碍是 growisofs(1) 对「盘头仍是
-            // ISO9660」的非交互拒绝（FATAL: already carries isofs），官方建议先清前 64KB。
-            // 所以这里只做「清盘头 + 回读校验」，清不掉也继续交给 growisofs 尝试，绝不假装擦除成功。
-            string? dd = ResolveBestEffort("dd", "/bin/dd", "/usr/bin/dd");
-            string? dvdFormatTool = ResolveBestEffort("dvd+rw-format", "/usr/bin/dvd+rw-format");
-
-            async Task<bool> ClearHeadAsync(string why)
-            {
-                if (dd is null) return false;
-                AppLogger.Info($"整盘重写：{why}清除盘头（前 64KB，当前扇区 16 = {ReadHeadSignatureHex(device)}）。");
-                var (code, output) = await RunAsync(dd, BuildClearHeadArguments(device),
-                    ct, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-                bool cleared = code == 0 && !HasIso9660AtHead(device);
-                AppLogger.Info($"整盘重写：清盘头退出码 {code}，扇区 16 = {ReadHeadSignatureHex(device)}"
-                               + (cleared ? "（已清除）" : "（仍是旧卷结构）"));
-                if (!cleared && output.Length > 0)
-                    AppLogger.Info($"整盘重写：dd 输出：{Head(output)}");
-                return cleared;
-            }
-
-            if (await ClearHeadAsync("直接").ConfigureAwait(false))
-            {
-                ReportEraseDone(progress, sw, total);
-                return;
-            }
-
-            if (dvdFormatTool is not null)
-            {
-                AppLogger.Info("整盘重写：dvd+rw-format -force 刷新可擦写盘（原地完成，光盘不会弹出）。");
-                using var fmtCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                fmtCts.CancelAfter(TimeSpan.FromSeconds(300));
-                var (fmtCode, fmtOutput) = await RunAsync(dvdFormatTool, new[] { "-force", device },
-                    fmtCts.Token, ignoreFailure: true, captureOutput: true).ConfigureAwait(false);
-                AppLogger.Info($"整盘重写：dvd+rw-format -force 退出码 {fmtCode}（{Head(fmtOutput)}）。");
-            }
-
-            if (await ClearHeadAsync("格式化后").ConfigureAwait(false))
-            {
-                ReportEraseDone(progress, sw, total);
-                return;
-            }
-
-            AppLogger.Info("整盘重写：盘头未能清除，仍交给 growisofs 尝试整盘覆写（若被拒绝会给出明确提示）。");
+            // DVD+RW 没有 blank 语义，format 只刷新 lead-in、不清数据区；它靠 growisofs -Z
+            // 就地覆写并由 growisofs 自己发 BLANK 复位。手动 dd / format 会把盘面写到
+            // 半途（留下不完整轨道），反而让后续 growisofs 在起始轨做功率校准时报错。
+            // 所以这里什么都不做，只记录盘头状态供排障；拒绝写入的兜底见 BurnImageInteractiveAsync。
+            AppLogger.Info($"整盘重写：+RW 交给 growisofs -Z 就地覆写（盘头扇区 16 = {ReadHeadSignatureHex(device)}）。");
             ReportEraseDone(progress, sw, total);
             return;
         }
@@ -711,6 +672,13 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
                     what: "整盘重写", keepsAppendable: false).ConfigureAwait(false);
                 return;
             }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("already carries isofs", StringComparison.OrdinalIgnoreCase))
+            {
+                last = ex;
+                AppLogger.Info("整盘重写：growisofs 以「盘上已有 ISO9660」拒绝非交互覆写，改用带确认的写入方式重试。");
+                if (await BurnImageWithConfirmAsync(device, isoPath, speed, ct).ConfigureAwait(false))
+                    return;
+            }
             catch (InvalidOperationException ex) when (IsMediaCalibrationFailure(ex.Message))
             {
                 last = ex;
@@ -722,6 +690,51 @@ public sealed class LinuxDiscService : UdfWriterBase, IDiscService
         throw new InvalidOperationException(
             "这张光盘内圈的写入功率校准（OPC）持续失败——通常是盘片已损坏、寿命到或与光驱不兼容。"
             + "请换一张新的 +RW / -RW 再试。最后错误：" + Head(last?.Message ?? string.Empty));
+    }
+
+    /// <summary>
+    /// growisofs 对「盘上已有 ISO9660」的 -Z 有非交互拒绝；但它只在交互环境才询问。
+    /// 用 util-linux 的 script 分配一个 pty，并预置 "y" 回答，等价于用户手动确认覆写。
+    /// </summary>
+    private static async Task<bool> BurnImageWithConfirmAsync(string device, string isoPath, int speed,
+        CancellationToken ct)
+    {
+        string? scriptTool = ResolveBestEffort("script", "/usr/bin/script", "/bin/script");
+        string? growisofs = ResolveBestEffort("growisofs", "/usr/bin/growisofs", "/usr/local/bin/growisofs");
+        if (scriptTool is null || growisofs is null) return false;
+
+        string command = $"'{growisofs}' -Z '{device}={isoPath}' -use-the-force-luke=notray"
+                         + (speed > 0 ? $" -speed={speed}" : string.Empty);
+        var psi = new ProcessStartInfo(scriptTool)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add("-e");
+        psi.ArgumentList.Add("-q");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(command);
+        psi.ArgumentList.Add("/dev/null");
+
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p is null) return false;
+            AppLogger.Info($"整盘重写：带确认写入（script pty）：growisofs -Z {device}={isoPath}");
+            await p.StandardInput.WriteAsync("y\ny\ny\n").ConfigureAwait(false);
+            string stdout = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
+            string stderr = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            AppLogger.Info($"整盘重写：带确认写入退出码 {p.ExitCode}（{Head(stdout + " " + stderr)}）。");
+            return p.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Info($"整盘重写：带确认写入异常：{ex.Message}");
+            return false;
+        }
     }
 
     private static bool IsMediaCalibrationFailure(string message) =>
