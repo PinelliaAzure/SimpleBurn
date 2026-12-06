@@ -21,7 +21,7 @@ macOS 沙箱环境（本机）：
 
 ```bash
 dotnet build -p:UsedAvaloniaProducts=          # 沙箱内必须加此参数
-dotnet test -p:UsedAvaloniaProducts=           # 基线 128/128
+dotnet test -p:UsedAvaloniaProducts=           # 基线 130/130
 NUGET_PACKAGES=/tmp/nuget-sb bash scripts/package-windows.sh   # Windows 交叉打包
 ```
 
@@ -29,9 +29,14 @@ Windows 开发机（2026-12 起迁到 Windows）：
 
 ```powershell
 dotnet build
-dotnet test                                     # 基线 128/128
+dotnet test                                     # 基线 130/130
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-x64
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-arm64
 ```
+
+**每次代码改动后都要重新打包**（用户 2026-12-06 明确要求）：两个 rid 都打，
+`dist/windows/SimpleBurn-<版本>-win-{x64,arm64}.zip` + 更新 `dist/SHA256SUMS.txt`，
+并清掉上一版的 zip 与解包目录（`dist/windows/` 只留 2.6.17 回退包与当前版本）。
 
 迁移细节见 [docs/迁移到Windows.md](<docs/迁移到Windows.md>)。
 

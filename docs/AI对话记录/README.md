@@ -12,11 +12,11 @@
 
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
-- 版本 **2.6.24**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包），
-  Windows 2.6.24 已含 +RW 未格式化盘判据与 FORMAT UNIT 三档重试，**待换新 DVD+RW 真机复测**
+- 版本 **2.6.25**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包），
+  Windows 2.6.25 含 +RW 未格式化盘判据、FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复（`DisableConsumerFirmwareSync` / `ForceOverwrite` / `SetWriteSpeed`），**待换新 DVD+RW 真机复测**
 - 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
-  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64`（产物 `dist/windows/SimpleBurn-2.6.24-win-x64.zip`）
-- **遗留事项**：① 换新 DVD+RW 复测 2.6.24 整盘重写（旧盘实测被驱动器判 03/73/03、03/0C/00，属介质层）
+  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.25-win-{x64,arm64}.zip`；**每次改动后都重打包**）
+- **遗留事项**：① 换新 DVD+RW 复测 2.6.25 整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
   ② Linux 麒麟真机复测（代码自 2.6.10 未变）
   ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
 
