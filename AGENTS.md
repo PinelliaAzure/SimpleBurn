@@ -17,11 +17,23 @@
 
 ## 常用命令
 
+macOS 沙箱环境（本机）：
+
 ```bash
 dotnet build -p:UsedAvaloniaProducts=          # 沙箱内必须加此参数
-dotnet test -p:UsedAvaloniaProducts=           # 基线 110/110
-NUGET_PACKAGES=/tmp/nuget-sb bash scripts/package-windows.sh   # Windows 打包
+dotnet test -p:UsedAvaloniaProducts=           # 基线 128/128
+NUGET_PACKAGES=/tmp/nuget-sb bash scripts/package-windows.sh   # Windows 交叉打包
 ```
+
+Windows 开发机（2026-12 起迁到 Windows）：
+
+```powershell
+dotnet build
+dotnet test                                     # 基线 128/128
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-x64
+```
+
+迁移细节见 [docs/迁移到Windows.md](<docs/迁移到Windows.md>)。
 
 ## 存档惯例
 

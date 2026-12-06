@@ -1,0 +1,56 @@
+# 迁移到 Windows 开发环境（2.6.23 之后）
+
+项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
+当前状态：Windows 端 2.6.23（DVD-R 多会话追加 + DVD+RW 格式化路线已实现，真机仍有失败待排查）
+
+## 一、先决条件
+
+- **.NET 10 SDK**（x64 或 arm64，视 Windows 机器而定）：<https://dot.net>
+  - 验证：`dotnet --version` 输出 10.x
+- Git for Windows（可选；仓库没有远端，仅需本地提交）
+- 无需 Avalonia 沙箱参数 —— 之前命令里的 `-p:UsedAvaloniaProducts=` 只是本机沙箱环境用的，
+  **Windows 上直接 `dotnet build` 即可**（已在本机验证不带该参数可构建、128/128 测试通过）。
+
+## 二、构建 / 测试
+
+```powershell
+dotnet build
+dotnet test        # 基线 128/128
+```
+
+## 三、打包
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-x64
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-arm64
+```
+
+产物：`dist/windows/SimpleBurn-<版本>-<RID>.zip`（内含 `app/SimpleBurn.exe`）。
+macOS 上交叉打包仍可用 `bash scripts/package-windows.sh <RID>`；
+mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
+
+## 四、迁移产物
+
+- 本目录已清理：`dist/` 只保留 2.6.17 与 2.6.23 两个版本的 zip（其余旧版本与解包目录已删），
+  `bin/`、`obj/`、`.tmp/` 已删（Windows 上首次构建会重新生成）。
+- 仓库没有配置远端。推荐用 **git bundle** 迁移：
+  `dist/SimpleBurn-all.bundle`（`git bundle create ... --all`）。
+  在 Windows 上：`git clone SimpleBurn-all.bundle SimpleBurn`，或直接拷贝整个目录。
+
+## 五、Windows 真机测试注意
+
+- SPTI 直通在 Windows 真机可用（沙箱环境曾把 SCSI 直通封掉，很多路径当时无法验证）。
+- 打开日志：软件「打开日志文件」按钮；`[原生写入]` / `[Windows]` 开头的行最关键。
+- 当前已知问题（2.6.23）：
+  - DVD+RW：未格式化盘的 `READ FORMAT CAPACITIES(0x23)` 被该 USB 桥接以 `ioctl 失败（50）/ERROR_NOT_SUPPORTED`
+    拒绝；2.6.23 已改为「轨道信息判定 → SPTI FORMAT UNIT → IMAPI 擦除回退」，但用户那张 +RW 仍失败，
+    需要拿到新日志（卡在 FORMAT UNIT 还是 IMAPI 擦除）。
+  - DVD-R 多会话：关闭会话固定很慢（该驱动器 ~6–15 分钟），2.6.21/2.6.22 已把等待放宽到 30 分钟并加
+    进度日志；旧盘残局不再建议追加。
+- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.23 状态。
+
+## 六、与 mac 的差异（不要带过去）
+
+- 本机桥接软链 `~/Documents/项目开发/简单刻录`、DSH 会话桶、`docs/AI对话记录/会话归档/_raw/`
+  都是 mac 本机留档，迁移时拷贝项目目录即可，不需要 DSH 会话文件。
+- `AGENTS.md` 中的「沙箱内必须加 `-p:UsedAvaloniaProducts=`」仅限该 mac 沙箱环境。

@@ -302,9 +302,12 @@ public static class IsoSessionReader
     /// 返回提示点、提示点附近第一个能读出卷结构的位置；都不行时返回 null。
     /// </summary>
     public static int? FindVolumeStartNear(FileStream stream, int hint, int windowSectors = 256)
+        => FindVolumeStartNear((lba, count) => ReadSectors(stream, lba, count), hint, windowSectors);
+
+    public static int? FindVolumeStartNear(SectorReader read, int hint, int windowSectors = 256)
     {
         if (hint < 0) return null;
-        if (ReadVolume(stream, hint) is not null) return hint;
+        if (ReadVolume(read, hint) is not null) return hint;
         for (int offset = 1; offset <= windowSectors; offset++)
         {
             foreach (int candidate in new[] { hint - offset, hint + offset })
@@ -312,7 +315,7 @@ public static class IsoSessionReader
                 if (candidate < 0) continue;
                 try
                 {
-                    if (ReadVolume(stream, candidate) is not null) return candidate;
+                    if (ReadVolume(read, candidate) is not null) return candidate;
                 }
                 catch
                 {
@@ -362,17 +365,27 @@ public static class IsoSessionReader
         }
         using FileStream stream = opened
             ?? throw new FileNotFoundException($"光盘设备暂不可读：{rawDevice}");
-        SectorReader read = (lba, count) => ReadSectors(stream, lba, count);
-        var volume = ReadVolume(stream, sessionStart);
+        return VerifySession((lba, count) => ReadSectors(stream, lba, count), sessionStart, expected, log);
+    }
+
+    /// <summary>
+    /// 同上，但由调用方直接提供扇区读取器。Windows 的 SCSI 直通场景用这个重载：
+    /// IMAPI 挂载态下卷句柄 FileStream 直读不可靠（见 WindowsDiscService），必须走
+    /// WindowsCdRom.ReadSectors（SCSI READ(10)）。
+    /// </summary>
+    public static VerificationResult VerifySession(SectorReader read, int sessionStart,
+        IReadOnlyDictionary<string, string> expected, Action<string>? log = null)
+    {
+        var volume = ReadVolume(read, sessionStart);
         if (volume is null)
         {
-            int? found = FindVolumeStartNear(stream, sessionStart);
+            int? found = FindVolumeStartNear(read, sessionStart);
             if (found is null)
                 throw new VerificationUnavailableException(
                     $"无法识别新会话的卷结构，无法校验 SHA-256（会话起点 {sessionStart} 附近也没有有效卷描述符）。");
             log?.Invoke($"会话起点修正：提示 {sessionStart} 处读不到卷结构，实际定位到 {found.Value}");
             sessionStart = found.Value;
-            volume = ReadVolume(stream, sessionStart)
+            volume = ReadVolume(read, sessionStart)
                      ?? throw new VerificationUnavailableException("无法识别新会话的卷结构，无法校验 SHA-256。");
         }
         var vol = volume.Value;
@@ -410,7 +423,7 @@ public static class IsoSessionReader
 
                 try
                 {
-                    string got = HashRange(stream, record.Lba + baseOffset, record.Size);
+                    string got = HashRange(read, record.Lba + baseOffset, record.Size);
                     if (string.Equals(got, want, StringComparison.OrdinalIgnoreCase))
                     {
                         matched++;
@@ -437,22 +450,23 @@ public static class IsoSessionReader
         return new VerificationResult(matched, missing.Count, mismatched, failures);
     }
 
-    private static string HashRange(FileStream src, int startLba, long size)
+    private static string HashRange(SectorReader read, int startLba, long size)
     {
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        src.Seek((long)startLba * SectorSize, SeekOrigin.Begin);
-        byte[] buffer = new byte[1 << 20];
-        long padded = (size + SectorSize - 1) / SectorSize * SectorSize;
-        long remaining = padded;
+        const int chunkBytes = 1 << 20;
         long left = size;
-        while (remaining > 0)
+        int lba = startLba;
+        while (left > 0)
         {
-            int want = (int)Math.Min(buffer.Length, remaining);
-            int read = src.Read(buffer, 0, want);
-            if (read <= 0) break;
-            remaining -= read;
-            int use = (int)Math.Min(read, left);
-            if (use > 0) { hash.AppendData(buffer, 0, use); left -= use; }
+            int want = (int)Math.Min(chunkBytes, left);
+            int sectors = Math.Max(1, (want + SectorSize - 1) / SectorSize);
+            byte[] data = read(lba, sectors);
+            if (data.Length == 0)
+                throw new IOException($"读扇区失败（lba={lba} count={sectors}）");
+            int use = (int)Math.Min(want, data.Length);
+            hash.AppendData(data, 0, use);
+            left -= use;
+            lba += sectors;
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }

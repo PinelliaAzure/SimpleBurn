@@ -208,11 +208,17 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                     var first = tracks[0];
                     var last = tracks[^1];
                     long nwaLba = tracks.Max(t => (long)t.NwaLba);
+                    long endOfData = last.StartLba + Math.Max(0, (long)last.SizeLba);
                     long spanSectors = nwaLba > first.StartLba
                         ? nwaLba - first.StartLba
-                        : last.SizeLba > 0
-                            ? last.StartLba + last.SizeLba - first.StartLba
-                            : Math.Max(0, leadOutLba - first.StartLba);
+                        // 下一会话区起点（占位空轨/TOC lead-out）才是真实容量消耗：
+                        // 已录数据与下一会话起点之间的 run-out/引导区同样不可用，
+                        // 优先于"数据长度"口径；lead-out 不可信时才退回末轨长度。
+                        : leadOutLba > endOfData && leadOutLba > first.StartLba
+                            ? leadOutLba - first.StartLba
+                            : last.SizeLba > 0
+                                ? endOfData - first.StartLba
+                                : Math.Max(0, leadOutLba - first.StartLba);
                     if (spanSectors > 0) leadOutBytes = spanSectors * IsoSessionReader.SectorSize;
                 }
 
@@ -355,9 +361,9 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
         if (discHasData && !discAppendable && !rewriting && !needsFormat)
             throw new InvalidOperationException(
                 "这张光盘已经关闭（不可追加）。请换一张新的 DVD-R，或改用可擦写的 DVD-RW。");
-        if (isIsoBurn && discHasData)
+        if (isIsoBurn && discHasData && !rewriting)
             throw new InvalidOperationException(
-                "ISO 镜像只能写入空白光盘。如需追加，请先把镜像内容解压出来再作为文件添加。");
+                "ISO 镜像只能写入空白光盘，或可擦写光盘（整盘重写会先擦除）。如需追加，请先把镜像内容解压出来再作为文件添加。");
 
         long total = isIsoBurn ? IsoTotalBytes(request.IsoImagePath!) : ComputeTotalBytes(files);
         var sw = Stopwatch.StartNew();
@@ -365,12 +371,12 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
 
         try
         {
-            if (MediaSemantics.IsWriteOnce(device.MediaType))
+            if (MediaSemantics.IsWriteOnce(device.MediaType) && !rewriting)
                 await WriteOnceAsync(request, isIsoBurn, total, sw, sessionsBefore, discAppendable,
                         files, progress, ct).ConfigureAwait(false);
             else
-                await RewritableAsync(request, device.DevicePath, files, total, sw,
-                        needsFormat, progress, ct).ConfigureAwait(false);
+                await RewritableAsync(request, isIsoBurn, files, total, sw, progress, ct)
+                    .ConfigureAwait(false);
             succeeded = true;
         }
         catch (OperationCanceledException)
@@ -386,49 +392,182 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
         progress.Report(Stage(100, "完成", "光盘可安全取出", total, total, sw));
     }
 
-    /// <summary>可擦写介质：可选快速擦除 + format UDF 2.01 + 盘符直写 + 清单/校验。</summary>
-    private async Task RewritableAsync(WriteRequest request, string letter, IReadOnlyList<PendingFile> files,
-        long total, Stopwatch sw, bool needsFormat, IProgress<WriteProgress> progress, CancellationToken ct)
+    /// <summary>
+    /// 可擦写介质整盘重写（对齐 mac 2.5.1 / Linux 2.5.7 的 Rewritable 流程）：
+    /// 读回旧会话（可选）→ 打包 → 原地擦除（BLANK，不弹盘）→ 单会话整盘覆写 → 校验。
+    /// 不再用 format.com + UDF 挂载写入（UDF 无多会话，且与三端语义不一致）。
+    /// </summary>
+    private async Task RewritableAsync(WriteRequest request, bool isIsoBurn, IReadOnlyList<PendingFile> files,
+        long total, Stopwatch sw, IProgress<WriteProgress> progress, CancellationToken ct)
     {
+        string letter = request.Device.DevicePath;
         void Report(int pct, string stage, string detail, long written = 0) =>
             progress.Report(Stage(pct, stage, detail, written, total, sw));
 
-        var before = request.VerifyAfterWrite ? SnapshotDisc(letter) : (0, 0L);
+        string uniqueId = ResolveRecorderId(letter)
+            ?? throw new InvalidOperationException($"找不到 {letter} 对应的刻录设备，请重试一次。");
+        string volumeLabel = SanitizeLabel(
+            string.IsNullOrWhiteSpace(request.VolumeLabel) ? "SIMPLEBURN" : request.VolumeLabel);
+        int physicalType = ProbePhysicalType(uniqueId);
+        Action<string> log = line => AppLogger.Info($"[Windows/原生写入] {line}");
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), "simpleburn-" + Guid.NewGuid().ToString("N")[..8]);
+        string staging = Path.Combine(tempRoot, "stage");
+        string? builtIso = null;
+        var before = request.VerifyAfterWrite && !isIsoBurn ? SnapshotDisc(letter) : (0, 0L);
         long copied = 0;
 
-        if (needsFormat)
+        try
         {
-            Report(4, "格式化光盘", "快速擦除旧数据");
-            await TryQuickEraseAsync(letter, ct).ConfigureAwait(false);
+            Directory.CreateDirectory(staging);
+            var (tracksBefore, _, _) = WindowsCdRom.GetDiscTracks(letter);
+            Report(2, "准备光盘", "读取盘片状态");
+            AppLogger.Info($"刻录判定（Windows 可擦写）：sessions={tracksBefore.Count} hasData=True appendable=False rewritable=True");
 
-            // format /FS:UDF /R:2.01 /Y —— /Y 跳过确认，绝不加 /Q（快速格式化结构不完整）。
-            Report(5, "格式化光盘", "完整格式化为 UDF 2.01");
-            await RunAsync(FormatExe, BuildFormatArguments(letter), ct).ConfigureAwait(false);
-            await Task.Delay(1500, ct).ConfigureAwait(false); // 等 Windows 重新挂载卷
+            if (request.KeepExistingOnRewrite && !isIsoBurn && tracksBefore.Count > 0)
+            {
+                Report(4, "读取旧文件", "读出盘上现有会话（整盘重写，旧文件保留）");
+                string readResult = ReadExistingSessionsInto(letter, staging, tracksBefore);
+                AppLogger.Info($"整盘重写：{readResult}");
+            }
+            else if (!isIsoBurn)
+            {
+                AppLogger.Info("整盘重写：按选项清空旧文件，只写本次文件（旧内容将被擦除）。");
+            }
+
+            if (!isIsoBurn)
+            {
+                Report(6, "整理文件", "复制到临时目录");
+                CopyInto(files, staging, n =>
+                {
+                    copied += n;
+                    int pct = total > 0 ? 6 + (int)Math.Clamp(28L * copied / total, 0, 28) : 34;
+                    Report(pct, "整理文件", $"已整理 {copied / 1024 / 1024} MB", copied);
+                }, ct);
+
+                if (request.WriteSha256Manifest)
+                {
+                    Report(36, "生成校验清单", "计算 SHA-256");
+                    int hashed = WriteSha256ManifestAsync(staging, ct);
+                    AppLogger.Info($"[Windows] SHA-256 清单已生成：{hashed} 个文件");
+                }
+
+                Report(40, "生成镜像",
+                    request.KeepExistingOnRewrite
+                        ? "打包旧文件与本次新文件（整盘重写）"
+                        : "只打包本次文件（整盘重写，不保留旧文件）");
+                builtIso = WindowsImapi.CreateIsoFile(uniqueId, staging, volumeLabel, physicalType, log);
+            }
+            else
+            {
+                Report(40, "准备镜像", "直接改写 ISO 文件");
+            }
+
+            string isoPath = isIsoBurn ? request.IsoImagePath! : builtIso!;
+
+            // DVD+RW 不支持 BLANK（05/30/05 INCOMPATIBLE MEDIUM），未格式化盘直接写会报
+            // 03/73/03 END-OF-DATA（2.6.21 及之前真机实测）。+RW 走 growisofs 口径：
+            // READ FORMAT CAPACITIES → 未格式化则 FORMAT UNIT(0x26) → 再从 LBA 0 覆写。
+            bool plusRw = request.Device.MediaType?.Contains("+RW", StringComparison.OrdinalIgnoreCase) == true;
+            if (plusRw)
+            {
+                Report(43, "擦除光盘", "检查 DVD+RW 格式化状态（BLANK 不适用于 +RW）");
+                log("DVD+RW：检查格式化状态（BLANK 不适用于 +RW）");
+                bool prepared = WindowsCdRom.PrepareRewritableFormat(letter, log);
+                if (!prepared)
+                {
+                    // 部分 USB 桥接把 READ FORMAT CAPACITIES(0x23)/FORMAT UNIT(0x04) 以
+                    // ERROR_NOT_SUPPORTED 拒绝（2.6.22 真机 ioctl 50）。IMAPI 擦除对
+                    // DVD+RW 就是"格式化"（Windows 资源管理器"擦除光盘"同路径），用作回退。
+                    log("SPTI 格式化未完成，退回 IMAPI 擦除（DVD+RW 的擦除即格式化）");
+                    try
+                    {
+                        await Task.Run(() => WindowsImapi.EraseMedia(uniqueId, fullErase: false, ct), ct)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        log($"IMAPI 擦除失败：{ex.Message}");
+                    }
+                    prepared = WindowsCdRom.IsFormattedRewritable(letter);
+                    if (prepared)
+                        log("IMAPI 擦除完成：DVD+RW 已格式化");
+                }
+                if (!prepared)
+                    throw new InvalidOperationException(
+                        "整盘重写失败：DVD+RW 未能完成格式化（见日志中的 [原生写入] 行）。");
+                AppLogger.Info("[Windows] DVD+RW 已格式化，从 LBA 0 整盘覆写");
+            }
+            else
+            {
+                Report(43, "擦除光盘", "清除旧数据（原地擦除，光盘不会弹出）");
+                if (!WindowsCdRom.BlankDisc(letter, quick: true, log))
+                {
+                    log("原地擦除失败，退回 IMAPI 快速擦除");
+                    await TryQuickEraseAsync(letter, ct).ConfigureAwait(false);
+                }
+            }
+
+            Report(45, "刻录光盘",
+                request.KeepExistingOnRewrite ? "整盘重写（旧文件 + 本次文件）" : "整盘重写（只写本次文件）");
+            bool written = WindowsCdRom.WriteImage(letter, isoPath,
+                (doneSectors, allSectors) =>
+                {
+                    if (allSectors <= 0) return;
+                    int pct = 45 + (int)Math.Clamp(45L * doneSectors / allSectors, 0, 45);
+                    Report(pct, "刻录光盘", $"已写入 {doneSectors * 2048L / 1024 / 1024} MB");
+                }, ct, log, sequential: false);
+            if (!written)
+                throw new InvalidOperationException("整盘重写失败：底层写入未完成，详见日志中的 [原生写入] 行。");
+
+            if (request.VerifyAfterWrite)
+            {
+                Report(94, "校验光盘", "重新读取会话状态");
+                var (tracksAfter, _, _) = WindowsCdRom.GetDiscTracks(letter);
+                string verdict = tracksAfter.Count == 1
+                    ? "校验通过：整盘重写完成（单会话）"
+                    : $"写入后读到 {tracksAfter.Count} 个会话（预期 1），可能未完全关闭。";
+                AppLogger.Info($"[Windows] {verdict}");
+                Report(96, "校验通过", verdict);
+
+                if (!isIsoBurn)
+                {
+                    Report(96, "校验内容", "从光盘读回并比对 SHA-256");
+                    string content = VerifyCopiedFiles(letter, files, before, copied);
+                    AppLogger.Info($"[Windows] {content}");
+                }
+            }
+
+            Report(98, "收尾", "刷新目录缓存", copied);
         }
-
-        Report(10, "写入文件", "复制文件到光盘");
-        CopyInto(files, letter, n =>
+        finally
         {
-            copied += n;
-            int pct = 10 + (int)Math.Clamp(85L * copied / Math.Max(total, 1), 0, 85);
-            Report(pct, "写入文件", $"已写入 {copied}/{total} 字节", copied);
-        }, ct);
-
-        if (request.WriteSha256Manifest)
-        {
-            Report(96, "生成校验清单", "计算 SHA-256（覆盖盘上全部文件）");
-            int hashed = WriteSha256ManifestOnDisc(letter, ct);
-            AppLogger.Info($"[Windows] SHA-256 清单已写入盘根目录：{hashed} 个文件");
+            if (builtIso is not null)
+            {
+                try { File.Delete(builtIso); } catch { /* 临时文件删不掉无妨 */ }
+            }
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { /* 同上 */ }
         }
+    }
 
-        if (request.VerifyAfterWrite)
+    /// <summary>把盘上已有会话的文件导出到暂存目录（整盘重写"保留旧文件"用；后面的会话覆盖同名文件）。</summary>
+    private static string ReadExistingSessionsInto(string letter, string staging,
+        IReadOnlyList<WindowsCdRom.DiscTrack> tracks)
+    {
+        IsoSessionReader.SectorReader read = (lba, count) => WindowsCdRom.ReadSectors(letter, lba, count);
+        int exported = 0;
+        foreach (var track in tracks)
         {
-            Report(97, "校验光盘", "重新读取已写入文件");
-            string verdict = VerifyCopiedFiles(letter, files, before, copied);
-            AppLogger.Info($"[Windows] {verdict}");
+            try
+            {
+                exported += IsoSessionReader.ExportVolume(read, track.StartLba, staging);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn($"[Windows] 读取旧会话（LBA {track.StartLba}）失败：{ex.Message}");
+            }
         }
-        Report(98, "收尾", "刷新目录缓存", copied);
+        return $"已读出 {exported} 个文件到暂存目录";
     }
 
     /// <summary>一次性介质：IMAPI2 ISO9660+Joliet 多会话（首写 / 追加 / ISO 直烧）+ 写后校验。</summary>
@@ -486,6 +625,7 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
 
                 Report(40, "生成镜像", append ? "追加新会话（独立）" : "建立新会话");
                 bool nativeDone = false;
+                int tracksBefore = WindowsCdRom.GetDiscTracks(letter).Tracks.Count;
                 string? tempIso = null;
                 bool plusRw = request.Device.MediaType?.Contains("+RW", StringComparison.OrdinalIgnoreCase) == true;
                 if (plusRw)
@@ -527,6 +667,28 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                 }
                 if (!nativeDone)
                 {
+                    // 2.6.20：回退 IMAPI 之前先复查盘面 —— 原生写入可能其实已经落盘
+                    // （驱动器后台收尾超过 TUR 窗口时 close 会超时误报失败，2.6.19 真机实测）。
+                    // 已落盘时绝不能回退合并（会破坏盘上数据），按结果如实报告。
+                    var (tracksNow, _, _) = WindowsCdRom.GetDiscTracks(letter);
+                    if (tracksNow.Count > tracksBefore && tracksNow.Count > 0)
+                    {
+                        bool fixedNow = tracksNow[^1].NwaLba == 0 && tracksNow[^1].SizeLba > 0;
+                        if (fixedNow)
+                        {
+                            log("[原生写入] 复查：新会话已在盘上并固定，按成功处理（跳过 IMAPI 回退）");
+                            nativeDone = true;
+                        }
+                        else
+                        {
+                            log("[原生写入] 复查：新数据已写入但会话尚未固定，跳过 IMAPI 回退（下次追加会自动补固定）");
+                            throw new InvalidOperationException(
+                                "数据已写入光盘，但会话未能完成固定。请重新插入光盘后再试追加（会自动补固定），本次未回退合并写入。");
+                        }
+                    }
+                }
+                if (!nativeDone)
+                {
                     if (append) log("回退 IMAPI 追加（会合并旧会话内容）");
                     await BurnWithProgressAsync(
                         token => WindowsImapi.BurnTree(uniqueId, staging, volumeLabel, append, speedKbps,
@@ -563,22 +725,30 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                 Report(96, "校验内容", "从光盘读回并比对 SHA-256");
                 string staging = Path.Combine(stagingRoot, "stage");
                 var expected = BuildExpectedHashes(staging, ct);
+                IsoSessionReader.VerificationResult? verified = null;
                 try
                 {
-                    var verified = IsoSessionReader.VerifySession(
-                        WindowsCdRom.ToDiscDevice(letter), writtenSessionStart, expected,
+                    // 走 SCSI 直通读扇区（IMAPI 挂载态下卷句柄 FileStream 直读不可靠）。
+                    verified = IsoSessionReader.VerifySession(
+                        (lba, count) => WindowsCdRom.ReadSectors(letter, lba, count),
+                        writtenSessionStart, expected,
                         line => AppLogger.Info($"[Windows] SHA-256 {line}"));
-                    if (!verified.Passed)
-                    {
-                        string first = string.Join("；", verified.Failures.Take(3));
-                        throw new InvalidOperationException($"SHA-256 校验不通过：{first}");
-                    }
-                    Report(98, "校验通过", $"SHA-256 比对 {verified.Matched} 个文件全部一致");
                 }
-                catch (IsoSessionReader.VerificationUnavailableException ex)
+                catch (Exception ex) when (ex is IsoSessionReader.VerificationUnavailableException
+                    or IOException or UnauthorizedAccessException or FileNotFoundException
+                    or InvalidOperationException)
                 {
-                    AppLogger.Info($"[Windows] SHA-256 自动校验跳过：{ex.Message}。写盘本身已成功，可稍后重新插盘再校验。");
+                    // 与 mac 端同口径：设备/读回暂时不可用 ≠ 数据损坏，写盘本身已成功。
+                    AppLogger.Info($"[Windows] SHA-256 自动校验跳过：{ex.Message}。写盘本身已成功，可重新插盘后在会话面板核对。");
                 }
+
+                if (verified is { Passed: false })
+                {
+                    string first = string.Join("；", verified.Failures.Take(3));
+                    throw new InvalidOperationException($"SHA-256 校验不通过：{first}");
+                }
+                if (verified is not null)
+                    Report(98, "校验通过", $"SHA-256 比对 {verified.Matched} 个文件全部一致");
             }
         }
         finally

@@ -133,6 +133,11 @@ internal static class WindowsImapi
 
     /// <summary>快速擦除可擦写盘（FullErase=false，几分钟内完成）。</summary>
     public static void QuickErase(string uniqueId, CancellationToken ct)
+        => EraseMedia(uniqueId, fullErase: false, ct);
+
+    /// <summary>擦除可擦写介质。对 DVD+RW，IMAPI 的擦除即"格式化"（未格式化盘也能成型）——
+    /// SPTI FORMAT UNIT 被 USB 桥接拒绝时的回退路径。fullErase=true 为完整擦除（较慢）。</summary>
+    public static void EraseMedia(string uniqueId, bool fullErase, CancellationToken ct)
     {
         RunSta(() =>
         {
@@ -142,7 +147,7 @@ internal static class WindowsImapi
             {
                 recorder.InitializeDiscRecorder(uniqueId);
                 erase.Recorder = recorder;
-                erase.FullErase = false;
+                erase.FullErase = fullErase;
                 erase.ClientName = ClientName;
                 SetCancelTarget(erase);
                 try
