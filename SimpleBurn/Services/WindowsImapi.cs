@@ -198,7 +198,7 @@ internal static class WindowsImapi
                     data.ForceMediaToBeClosed = false;
                     try { data.DisableConsumerFirmwareSync = true; }
                     catch (Exception ex) { log?.Invoke($"跳过 DisableConsumerFirmwareSync（{ex.GetType().Name}）"); }
-                    if (speedKbps > 0) data.RequestedSpeed = speedKbps;
+                    TrySetWriteSpeed(data, speedKbps, log);
                     try { log?.Invoke($"[IMAPI] 盘片状态：heuristicallyBlank={data.MediaHeuristicallyBlank}"); }
                     catch { /* 旧接口无此属性 */ }
 
@@ -321,7 +321,7 @@ internal static class WindowsImapi
     }
 
     public static void BurnImage(string uniqueId, string isoPath, int speedKbps,
-        CancellationToken ct, Action<string>? log = null)
+        CancellationToken ct, Action<string>? log = null, bool forceOverwrite = false)
     {
         RunSta(() =>
         {
@@ -333,9 +333,15 @@ internal static class WindowsImapi
                 data.Recorder = recorder;
                 data.ClientName = ClientName;
                 data.ForceMediaToBeClosed = false;
-                data.DisableConsumerFirmwareSync = true;
-                if (speedKbps > 0) data.RequestedSpeed = speedKbps;
-
+                // +RW 等可擦写盘在 IMAPI 眼里经常「非空白」（未格式化也算非空白），
+                // 不设 ForceOverwrite 会直接抛 0xC0AA0405（2026-12-06 真机实测）。
+                try { data.ForceOverwrite = forceOverwrite; }
+                catch (Exception ex) { log?.Invoke($"跳过 ForceOverwrite（{ex.GetType().Name}）"); }
+                // 旧版 IMAPI2 typelib 没有 DisableConsumerFirmwareSync，直接绑定会抛
+                // RuntimeBinderException 导致 ISO 刻录在设置阶段就失败（2026-12-06 真机实测）。
+                try { data.DisableConsumerFirmwareSync = true; }
+                catch (Exception ex) { log?.Invoke($"跳过 DisableConsumerFirmwareSync（{ex.GetType().Name}）"); }
+                TrySetWriteSpeed(data, speedKbps, log);
                 IStream stream = OpenIsoStream(isoPath);
                 log?.Invoke("开始写入 ISO 镜像…");
                 SetCancelTarget(data);
@@ -356,6 +362,22 @@ internal static class WindowsImapi
             }
         });
         ThrowIfCancelled(ct);
+    }
+
+    /// <summary>
+    /// 设置刻录速度。IMAPI2 的类型库里没有 <c>RequestedSpeed</c> 属性，设置速度是
+    /// <c>SetWriteSpeed(speed, out VARIANT_BOOL rotationTypeIsSetBySpeed)</c> 两个参数
+    /// （照属性写或按单参调用都会抛 RuntimeBinderException / TargetParameterCountException，2026-12-06 真机实测）。
+    /// </summary>
+    private static void TrySetWriteSpeed(dynamic data, int speedKbps, Action<string>? log)
+    {
+        if (speedKbps <= 0) return;
+        try
+        {
+            bool rotationTypeIsSetBySpeed;
+            data.SetWriteSpeed(speedKbps, out rotationTypeIsSetBySpeed);
+        }
+        catch (Exception ex) { log?.Invoke($"设置刻录速度 {speedKbps} KB/s 失败（{ex.GetType().Name}），沿用默认"); }
     }
 
     /// <summary>取消正在进行的刻录/擦除（可在任意线程调用；IMAPI 的 Cancel 设计为跨线程可用）。</summary>

@@ -67,8 +67,30 @@ IMAPI 擦除失败：写入失败，因为驱动器返回无法恢复的错误�
 - **为什么 `IsUnformattedPlaceholder` 判据是 `startLba != 0`**：已格式化 +RW 首轨 `start=0`（`IsFormattedRewritable` 同判据）；未格式化首轨在 0xFD0000 附近（本轮实测 16580608=0xFD0000）。三条件同时成立才排除，避免误伤有数据但 NWA 失效的盘。
 - **为什么不改 mac/Linux**：问题只在 Windows SPTI/IMAPI 路径；mac 侧 `cdrecord -format`、Linux 侧 `growisofs` 各有成熟实现，无同样症状。
 
-## 四、遗留事项（Open）
+## 三·补 · IMAPI 写入路径实测（2026-12-06 18:26–18:38，2.6.25）
 
+用户回报「还是报错」后，为排除「SPTI 不支持、但 IMAPI 能行」的可能，逐层做了 6 次提权实验（探针 `sbprobe.exe imapi`，调用 `WindowsImapi.CreateIsoFile` + `BurnImage` 写一张 57 KB 的 ISO）：
+
+| 次 | 代码状态 | 结果 |
+|----|----------|------|
+| 1 | 原样 | `RuntimeBinderException：'__ComObject' does not contain a definition for 'DisableConsumerFirmwareSync'`（0 秒） |
+| 2 | 该属性加 try/catch | `0xC0AA0405`：非空白介质必须 `ForceOverwrite=VARIANT_TRUE`（0 秒） |
+| 3 | 设 `ForceOverwrite=true` | `0xC0AA020F`：媒体速度与设备不兼容（17–20 秒） |
+| 4 | 加 `RequestedSpeed=1385` | `RuntimeBinderException：'RequestedSpeed'` 不存在 |
+| 5 | 改 `SetWriteSpeed(1385)` 单参 | `TargetParameterCountException`（真实签名是两个参数） |
+| 6 | `SetWriteSpeed(speed, out rot)` | 速度设置成功，写入仍在 20–41 秒后报 `0xC0AA020F`（0 与 1x 都一样） |
+
+结论：SPTI FORMAT UNIT（3 档）、IMAPI 擦除、IMAPI 数据写入（2 种速度）**三条独立通道全部被拒**，且错误码分属「介质错误」「非空白」「速度不兼容」三类 —— 只能判该盘/该驱动器不可写。
+
+顺带修掉 3 个真实的 IMAPI2 接口 bug（2.6.25）：
+
+- `SimpleBurn/Services/WindowsImapi.cs` `BurnImage`：`data.DisableConsumerFirmwareSync = true` 无保护 → 本机类型库无此属性，**任何 ISO 镜像刻录都会在设置阶段立即抛 RuntimeBinderException**（`BurnTree` 早有 try/catch，`BurnImage` 漏了）。
+- 同上：新增 `bool forceOverwrite` 参数并设 `data.ForceOverwrite`，否则 +RW/非空白盘直接 `0xC0AA0405`。
+- 同上：新增 `TrySetWriteSpeed(dynamic data, int speedKbps, Action<string>? log)`，用 `data.SetWriteSpeed(speedKbps, out bool rotationTypeIsSetBySpeed)` 取代并不存在的 `RequestedSpeed` 属性（两处调用点都改）。
+
+版本随之上到 **2.6.25**（csproj）。`dotnet test` 仍 130/130。
+
+## 四、遗留事项（Open）
 1. **换一张新 DVD+RW 复测**（最高优先）。成功标志：日志出现 `FORMAT UNIT 完成` 且随后 `[SPTI] 数据区映射`、`会话关闭`、`校验通过`。
 2. 若新盘仍报 `03/0C/00` 或 `03/73/03` → 判该 USB 桥接/驱动不支持格式化，需换刻录机（届时是硬件结论）。
 3. DVD-R 多会话：关会话很慢（该驱动器 ~6–15 分钟），2.6.21/2.6.22 已放宽到 30 分钟；旧盘残局不建议追加。

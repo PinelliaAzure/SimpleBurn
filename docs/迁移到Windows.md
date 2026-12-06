@@ -50,6 +50,16 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
     IMAPI 擦除同样「驱动器返回无法恢复的错误」。结论：盘片/驱动器层拒绝格式化，不是写入算法问题；
     占位轨与空盘判据已修（该盘现显示「空白 / 4.7GB / 已用 0」）。**下一步必须换一张新 DVD+RW 再试**，
     换盘后仍出现 03/0C/00 或 03/73/03 即判该 USB 桥接/驱动不支持格式化盘片。
+  - IMAPI 写入路径实测（同日 18:26–18:38，同一张盘）：`IDiscFormat2Data.Write` 先报 `0xC0AA0405`
+    （需 `ForceOverwrite=VARIANT_TRUE`），设好后稳定报 `0xC0AA020F`（媒体速度与设备不兼容），
+    指定 1x（1385 KB/s）也一样 —— 即 SPTI FORMAT UNIT、IMAPI 擦除、IMAPI 数据写入三条独立通道
+    全部被拒，坐实介质/驱动器层不可写。顺带修掉 3 个 IMAPI2 接口真 bug（见下），其中
+    `BurnImage` 里的 `DisableConsumerFirmwareSync`/`RequestedSpeed` 属性在本机类型库不存在，
+    会让 **ISO 镜像刻录在设置阶段直接抛 RuntimeBinderException**（旧版本任何 ISO 刻录都会立即失败）。
+  - 已修 IMAPI2 接口差异（`2.6.25`）：`DisableConsumerFirmwareSync` 加 try/catch（BurnTree 原有，BurnImage 补上）；
+    `BurnImage` 增加 `forceOverwrite` 参数并设 `ForceOverwrite`（+RW 未格式化时 IMAPI 视为非空白）；
+    新增 `TrySetWriteSpeed` 用 `SetWriteSpeed(speed, out rotationTypeIsSetBySpeed)` 代替不存在的
+    `RequestedSpeed` 属性。
   - DVD-R 多会话：关闭会话固定很慢（该驱动器 ~6–15 分钟），2.6.21/2.6.22 已把等待放宽到 30 分钟并加
     进度日志；旧盘残局不再建议追加。
 - 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.24 状态。
