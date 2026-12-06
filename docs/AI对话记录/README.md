@@ -8,16 +8,16 @@
 > `源转录/` 下的历史对话是当时的原始记录，正文未改写，其中的旧绝对路径已失效——
 > **照此映射换算即可**，不代表文件丢失。产品显示名仍是「简单刻录」。
 
-## 项目现状（截至 2026-12-04）
+## 项目现状（截至 2026-12-06）
 
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
-- 版本 **2.6.13**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包），
-  Windows 读写在另一会话推进、待真机验收
-- 构建：`dotnet build -p:UsedAvaloniaProducts=`（沙箱必须）；测试 **110/110**；打包
-  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.sh`（后者需 `NUGET_PACKAGES=/tmp/nuget-sb`）
-- **遗留事项**：① Windows 端到端真机验收（VM 封 SCSI 直通，错误 50/1450，真机才算数）
-  ② 麒麟真机复测 2.6.13（Linux 代码自 2.6.10 未变，只有版本号）
+- 版本 **2.6.24**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包），
+  Windows 2.6.24 已含 +RW 未格式化盘判据与 FORMAT UNIT 三档重试，**待换新 DVD+RW 真机复测**
+- 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
+  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64`（产物 `dist/windows/SimpleBurn-2.6.24-win-x64.zip`）
+- **遗留事项**：① 换新 DVD+RW 复测 2.6.24 整盘重写（旧盘实测被驱动器判 03/73/03、03/0C/00，属介质层）
+  ② Linux 麒麟真机复测（代码自 2.6.10 未变）
   ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
 
 ## 四场战役（完整对话在 源转录/）
@@ -29,6 +29,7 @@
 | Linux 适配 | [session-2181d45d](<源转录/session-2181d45d-linux端适配.md>) | dvd+rw-mediainfo 轨道表、growisofs 会话写入（追加 `-M -C` 偏移）、xorriso 校验兜底、软件渲染、deb 打包；可擦写盘整盘重写（`DiscState.Rewritable` → `WriteRewritableAsync`）；麒麟真机验证到 2.6.10 |
 | Linux 可擦写 + mac 回归（2.6.13） | [2026-12-04-linux可擦写整盘重写与mac回归.md](<2026-12-04-linux可擦写整盘重写与mac回归.md>) | +RW 不能手动 dd/format、`BG Format Status: suspended` 是正常态；mac 上 +RW 必须先 drutil 擦除（2.6.11/12 删除即回归），会弹盘属正常 |
 | Windows 适配 | [session-cba9e012](<源转录/session-cba9e012-windows端适配.md>) | IMAPI2 COM+format.com+ISO9660/Joliet 多会话；关键根因：`IOCTL_CDROM_READ_TOC_EX.Format` 须 0x00(TOC)，0x01(SESSIONINFO)只回末两条="会话 2 个"假象；整盘设备=`\\.\CdRom{N}`；SCSI 直通逐轨枚举（VM 被封 50/1450）；设备枚举 15s 缓存 |
+| Windows +RW 格式化失败（2.6.24） | [2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md](<2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md>) | 未格式化 +RW 占位轨（`start=16580608 size=0 nwa_v=0`）被算成 1 会话 → 改 `IsUnformattedPlaceholder`；空白盘沿用旧卷容量显示「已用满」→ 改用力标称容量；FORMAT UNIT 由单档改三档（`blocks IMMED 0x26` → `0 IMMED 0x26` → `0 基础 0x00`）+ 失败复位；真机两次实测 sense `03/73/03`/`03/0C/00`（次序随机）判旧盘/驱动层故障，需换新盘复测 |
 
 ## 源转录格式
 

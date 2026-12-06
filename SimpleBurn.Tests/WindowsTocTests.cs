@@ -447,6 +447,22 @@ public class WindowsTocTests
         Assert.Equal(88L, ReadLe64(b, 24));// 数据区偏移 = 88
     }
 
+    [Fact]
+    public void IsUnformattedPlaceholder_UnformattedPlusRw_IsNotASession()
+    {
+        // 2.6.23 真机日志：首轨 start=16580608(0xFD0000)、size=0、nwa_v=0，曾被当成 1 个会话，
+        // 随后去读 LBA 16580608 的「旧会话」并失败。
+        Assert.True(WindowsCdRom.IsUnformattedPlaceholder(0xFD0000, 0, nwaValid: false));
+    }
+
+    [Fact]
+    public void IsUnformattedPlaceholder_FormattedOrWrittenTracks_AreNotPlaceholders()
+    {
+        Assert.False(WindowsCdRom.IsUnformattedPlaceholder(0, 0, nwaValid: true));       // 已格式化首轨
+        Assert.False(WindowsCdRom.IsUnformattedPlaceholder(0, 2048, nwaValid: true));    // 已写会话
+        Assert.False(WindowsCdRom.IsUnformattedPlaceholder(0xFD0000, 0, nwaValid: true)); // NWA 有效
+    }
+
     private static long ReadLe64(byte[] b, int off)
     {
         long v = 0;

@@ -361,7 +361,7 @@ public static class WindowsCdRom
         TocInfo? toc = null;
         long leadOut = 0;
 
-        var (scsi, scsiLeadOut) = EnumerateScsiTracks(driveLetter);
+        var (scsi, scsiLeadOut, unformattedPlaceholder) = EnumerateScsiTracks(driveLetter);
         if (scsiLeadOut > 0) leadOut = scsiLeadOut;
         if (scsi.Count > 0)
         {
@@ -369,12 +369,15 @@ public static class WindowsCdRom
             AppLogger.Info($"[Windows] SCSI 轨道枚举：{string.Join(',', scsi.Select(t => t.StartLba))}");
             AppLogger.Info($"[Windows] 轨道 {scsi.Count} 条，末轨 start={scsi[^1].StartLba} size={scsi[^1].SizeLba} nwa={scsi[^1].NwaLba}");
         }
+        if (unformattedPlaceholder)
+            AppLogger.Info("[Windows] 唯一见到的轨道是未格式化占位轨，按「无会话」处理");
 
         if (TryReadToc(driveLetter, out toc) && toc is not null)
         {
             if (leadOut == 0) leadOut = toc.LeadOutLba;
             // 直通成功时 TOC 只用于 lead-out 参考；TOC 轨道表在多会话 DVD-R 上不可信，不并入。
-            if (scsi.Count == 0)
+            // 未格式化介质更不能回填：那会把占位轨（或 LBA 0）包装成「会话」，触发对空白处的读取。
+            if (scsi.Count == 0 && !unformattedPlaceholder)
                 foreach (var s in toc.DataTrackStarts)
                     if (!merged.ContainsKey(s)) merged[s] = new DiscTrack(s, 0);
         }
@@ -385,11 +388,14 @@ public static class WindowsCdRom
         return (tracks, leadOut, toc);
     }
 
-    /// <summary>SCSI 直通 READ TRACK INFORMATION（CDB 0x52）逐轨道枚举。失败即止。</summary>
-    private static (List<DiscTrack> Tracks, long LeadOut) EnumerateScsiTracks(string driveLetter)
+    /// <summary>SCSI 直通 READ TRACK INFORMATION（CDB 0x52）逐轨道枚举。失败即止。
+    /// 第三个返回值 unformattedPlaceholder=true 表示唯一见到的轨道是未格式化介质的占位轨
+    /// （2.6.24：DVD+RW 未格式化时首轨 start=0xFD0000、size=0、NWA_V=0），调用方不得再用 TOC 回填伪轨。</summary>
+    private static (List<DiscTrack> Tracks, long LeadOut, bool UnformattedPlaceholder) EnumerateScsiTracks(string driveLetter)
     {
         var result = new List<DiscTrack>();
         long leadOutSeen = 0;
+        bool placeholderSeen = false;
         try
         {
             // SCSI 直通要求句柄具备读写访问权（存储栈安全策略），只读句柄会被拒绝。
@@ -451,6 +457,14 @@ public static class WindowsCdRom
                     AppLogger.Info($"[Windows] SPT 轨 {trackNumber}（描述符轨号 {ti.TrackNumber} 会话 {ti.SessionNumber}）：start={ti.StartLba} size={ti.TrackSizeLba} fps={ti.FixedPacketSize} blank={(ti.Blank ? 1 : 0)} nwa_v={(ti.NwaValid ? 1 : 0)} dtl={returned} scsi={scsiStatus:X2} {sw.ElapsedMilliseconds}ms");
 
                 if (ti.StartLba < 0) break;   // lead-in（负 LBA）→ 枚举结束
+
+                // 未格式化可擦写介质的占位轨（首轨 start=0xFD0000、size=0、NWA_V=0）不是会话：
+                // 计它会得出「sessions=1」，随后去读一个不存在的会话（2.6.23 真机日志）。
+                if (IsUnformattedPlaceholder(ti.StartLba, ti.TrackSizeLba, ti.NwaValid))
+                {
+                    placeholderSeen = true;
+                    break;
+                }
                 // 占位空轨（下一轨 = 尚未写入的会话区）：不算已录轨道，其起点即真实
                 // 容量消耗边界（已录数据与下一会话起点之间的 run-out/引导区已不可用）。
                 if (ti.Blank)
@@ -474,8 +488,13 @@ public static class WindowsCdRom
         {
             AppLogger.Warn($"[Windows] SCSI 轨道枚举失败（{driveLetter}）：{ex.Message}");
         }
-        return (result, leadOutSeen);
+        return (result, leadOutSeen, placeholderSeen);
     }
+
+    /// <summary>未格式化可擦写介质的占位轨判据：READ TRACK INFORMATION 报 size=0、NWA 无效、
+    /// 且轨道不在 LBA 0（未格式化 DVD+RW 的首轨 start=0xFD0000）。这类轨道不代表已写会话。</summary>
+    internal static bool IsUnformattedPlaceholder(int startLba, int sizeLba, bool nwaValid)
+        => sizeLba == 0 && !nwaValid && startLba != 0;
 
     /// <summary>SCSI 直通 READ(10)（CDB 0x28）读扇区。IMAPI 挂载态下卷句柄 FileStream 直读不可靠，
     /// 会话列表/导出改走这条路径（一次最多 64KB，超出分块循环）。</summary>
@@ -896,7 +915,7 @@ public static class WindowsCdRom
     /// CDB {0x04, 0x11, 0,0,0,0}（FmtData + DefectListFormat=001，无长度字段，参数表自描述）；
     /// 参数表 12 字节：IMMED=1、缺陷列表长度 8、描述符块数 BE32、Format Type 0x26（DVD+RW）。
     /// +RW 不认 BLANK（05/30/05 INCOMPATIBLE MEDIUM）——格式化才是正确"擦除"。</summary>
-    internal static void BuildFormatUnit(byte[] b, bool immed, int blocks)
+    internal static void BuildFormatUnit(byte[] b, bool immed, int blocks, byte formatType = 0x26)
     {
         Array.Clear(b, 0, passthroughStructBytes);
         b[0] = passthroughStructBytes;
@@ -916,7 +935,7 @@ public static class WindowsCdRom
         b[p + 5] = (byte)(blocks >> 16);
         b[p + 6] = (byte)(blocks >> 8);
         b[p + 7] = (byte)blocks;
-        b[p + 8] = 0x26 << 2;                       // Format Type 0x26（bits 7-2），subtype 0
+        b[p + 8] = (byte)(formatType << 2);          // Format Type（bits 7-2），subtype 0；0x26=+RW 格式化，0x00=基础格式化
     }
 
     /// <summary>解析 READ FORMAT CAPACITIES 返回表（4 字节头 + N×8 字节描述符）。
@@ -990,20 +1009,23 @@ public static class WindowsCdRom
     }
 
     /// <summary>FORMAT UNIT 执行（growisofs plus_rw_format）：IMMED 提交 → TUR 等就绪 → SYNCHRONIZE CACHE。
-    /// 参数表 12 字节：IMMED、缺陷列表长度 8、0x26 描述符块数、Format Type 0x26。</summary>
-    private static bool FormatRewritable(FileStream fs, int blocks, Action<string>? log, out string error)
+    /// 参数表 12 字节：IMMED、缺陷列表长度 8、0x26 描述符块数、Format Type 0x26。
+    /// 2.6.24：immed=false 走阻塞式提交（部分 USB 桥接拒绝 IMMED 0x26 格式化，真机报 03/73/03）；
+    /// blocks=0 表示由驱动器自行探测容量。</summary>
+    private static bool FormatRewritable(FileStream fs, int blocks, bool immed, Action<string>? log, out string error,
+        byte formatType = 0x26)
     {
         var packet = new byte[passthroughStructBytes + senseBytesForPacket + 12];
-        BuildFormatUnit(packet, immed: true, blocks);
+        BuildFormatUnit(packet, immed, blocks, formatType);
         var param = new byte[12];
-        param[1] = 0x02;          // IMMED
+        param[1] = immed ? (byte)0x02 : (byte)0x00;   // IMMED
         param[3] = 0x08;          // 缺陷列表长度
         param[4] = (byte)(blocks >> 24);
         param[5] = (byte)(blocks >> 16);
         param[6] = (byte)(blocks >> 8);
         param[7] = (byte)blocks;
-        param[8] = 0x26 << 2;     // Format Type 0x26（DVD+RW）
-        if (!ExecPacket(fs, packet, param, param.Length, out error, timeoutSec: 900))
+        param[8] = (byte)(formatType << 2);   // Format Type（0x26=+RW 格式化，0x00=基础格式化）
+        if (!ExecPacket(fs, packet, param, param.Length, out error, timeoutSec: immed ? 900 : 3600))
         {
             error = $"FORMAT UNIT 失败：{error}";
             return false;
@@ -1074,10 +1096,37 @@ public static class WindowsCdRom
                 }
                 log?.Invoke("[原生写入] 轨道信息：介质未格式化");
             }
-            log?.Invoke($"[原生写入] 开始 FORMAT UNIT（{blocks} 块，后台进行）…");
-            if (!FormatRewritable(fs, blocks, log, out string formatError))
+            // 2.6.24：FORMAT UNIT 重试（2.6.23 真机在「整盘块数 IMMED」上被拒 03/73/03；
+            // 2.6.24 实测这张盘三档回 03/0C/00、03/73/03、05/24/00——都是驱动器/介质侧拒绝）。
+            // 依次放宽：整盘块数 IMMED(0x26) → 0 块（驱动器自探测）IMMED(0x26) → 基础格式化 0x00。
+            // 不要提交 IMMED=0 的 0x26：该驱动器直接回 05/24/00 INVALID FIELD IN CDB。
+            var attempts = new (int Blocks, bool Immed, byte FormatType, string Label)[]
             {
-                log?.Invoke($"[原生写入] FORMAT UNIT 失败：{formatError}");
+                (blocks, true,  0x26, $"{blocks} 块 IMMED（0x26）"),
+                (0,      true,  0x26, "块数自动 IMMED（0x26）"),
+                (0,      true,  0x00, "基础格式化（0x00）"),
+            };
+            bool formatted = false;
+            var errors = new List<string>();
+            foreach (var (tryBlocks, tryImmed, tryType, label) in attempts)
+            {
+                log?.Invoke($"[原生写入] 开始 FORMAT UNIT（{label}）…");
+                if (FormatRewritable(fs, tryBlocks, tryImmed, log, out string formatError, tryType))
+                {
+                    formatted = true;
+                    break;
+                }
+                errors.Add($"{label} → {formatError}");
+                log?.Invoke($"[原生写入] FORMAT UNIT 失败（{label}）：{formatError}");
+                // 失败后驱动器可能停在「需要复位」的状态，等它就绪再试下一档。
+                WaitUntilReady(fs, 60, "格式化失败后复位", log, out _);
+            }
+            if (!formatted)
+            {
+                log?.Invoke($"[原生写入] FORMAT UNIT 全部尝试失败：{string.Join("；", errors)}");
+                // 05/24/00 = 驱动器不接受该格式类型（如基础格式化），属参数问题而非介质状态，
+                // 汇报时优先用 0x26 的失败原因，别把「参数被拒」当成最终结论。
+                log?.Invoke($"[原生写入] 判定用错误：{errors.FirstOrDefault(e => !e.Contains("05/24/00")) ?? errors[0]}");
                 return false;
             }
         }

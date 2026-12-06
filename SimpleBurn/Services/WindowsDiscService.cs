@@ -200,6 +200,14 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                 // 会话数 / 已用：SCSI 轨道信息（DVD 多会话 TOC 常只报最后会话）∪ TOC。
                 var (tracks, leadOutLba, _) = WindowsCdRom.GetDiscTracks(letter);
                 device.Sessions = tracks.Count;
+                // 未格式化（盘上没有任何已固定会话）的可擦写介质：IMAPI 常因「驱动器就绪」报 Rewritable，
+                // 但盘面其实是空的。排除占位轨后无轨道、且 IMAPI 未报可追加/有会话/已封盘 → 按空白处理，
+                // 否则会走「保留旧文件（整盘重写）」去读一个不存在的会话（2.6.23 真机日志）。
+                if (!MediaSemantics.IsWriteOnce(mediaType) && device.Sessions == 0
+                    && device.State == DiscState.Rewritable
+                    && (status & (WindowsImapi.MediaAppendable | WindowsImapi.MediaNonEmptySession
+                                  | WindowsImapi.MediaFinalized)) == 0)
+                    device.State = DiscState.Blank;
                 long leadOutBytes = Math.Max(0, leadOutLba) * IsoSessionReader.SectorSize;
                 if (tracks.Count > 0)
                 {
@@ -235,6 +243,13 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                 {
                     device.CapacityBytes = SafeGet(() => drive!.TotalSize);
                     device.UsedBytes = device.CapacityBytes - SafeGet(() => drive!.TotalFreeSpace);
+                }
+                // 空白/未格式化的可擦写盘常仍挂着上一次的旧卷（2.6.24 真机：47MB 卷、可用 0 字节），
+                // 用它算容量/已用会显示「空白盘已用满」。空白一律按标称容量 + 已用 0。
+                if (device.State == DiscState.Blank)
+                {
+                    device.CapacityBytes = MediaSemantics.NominalCapacityBytes(mediaType);
+                    device.UsedBytes = 0;
                 }
                 if (device.CapacityBytes <= 0)
                     device.CapacityBytes = MediaSemantics.NominalCapacityBytes(mediaType);
@@ -495,7 +510,10 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                 }
                 if (!prepared)
                     throw new InvalidOperationException(
-                        "整盘重写失败：DVD+RW 未能完成格式化（见日志中的 [原生写入] 行）。");
+                        "这张 DVD+RW 无法在本光驱完成格式化：驱动器连续拒绝格式化请求"
+                        + "（03/0C/00 写入错误、03/73/03 到达介质末尾一类，属介质/驱动层故障）。"
+                        + "请换一张新盘重试；若换盘后仍报同样错误，说明该 USB 刻录机/驱动不支持格式化这类盘片"
+                        + "（每档参数与 sense 见日志中的 [原生写入] 行）。");
                 AppLogger.Info("[Windows] DVD+RW 已格式化，从 LBA 0 整盘覆写");
             }
             else
