@@ -96,7 +96,7 @@ brew install dvd+rw-tools cdrtools xorriso
 
 ### Windows 11
 
-推荐使用 `*-setup.exe`：双击安装到 `Program Files\SimpleBurn`，自动创建开始菜单/桌面快捷方式和卸载项；写入和读盘依赖管理员权限。
+推荐使用 `*-setup.exe`：双击后先选择安装文件夹（默认 `Program Files`，自动创建 `SimpleBurn` 子目录），再创建开始菜单/桌面快捷方式和卸载项；写入和读盘依赖管理员权限。
 
 也可以直接用便携版单文件 exe，双击运行；manifest 声明管理员权限，启动时由 UAC 提权。exe 已嵌入应用图标。
 

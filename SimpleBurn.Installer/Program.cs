@@ -21,20 +21,61 @@ internal static class Program
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
+    private const uint BffmInitialized = 1;
+    private const uint BffmSetSelectionW = 0x400 + 103;
+    private const uint BifReturnOnlyFsDirs = 0x0001;
+    private const uint BifNewDialogStyle = 0x0040;
+    private const uint BifEditBox = 0x0010;
+
+    private delegate int BrowseCallbackProc(IntPtr hwnd, uint msg, IntPtr lParam, IntPtr lpData);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct BrowseInfo
+    {
+        public IntPtr hwndOwner;
+        public IntPtr pidlRoot;
+        public StringBuilder pszDisplayName;
+        public string lpszTitle;
+        public uint ulFlags;
+        public BrowseCallbackProc lpfn;
+        public IntPtr lParam;
+        public int iImage;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHBrowseForFolderW(ref BrowseInfo lpbi);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SHGetPathFromIDListW(IntPtr pidl, StringBuilder pszPath);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pv);
+
     [STAThread]
     private static int Main()
     {
         string programFiles = Environment.GetEnvironmentVariable("ProgramW6432")
             ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        string installDir = Path.Combine(programFiles, "SimpleBurn");
-        string exePath = Path.Combine(installDir, ExeName);
-        string uninstallPath = Path.Combine(installDir, "Uninstall.ps1");
 
         if (Process.GetProcessesByName("SimpleBurn").Length > 0)
         {
             _ = MessageBoxW(IntPtr.Zero, "简单刻录正在运行，请先退出应用再安装。", $"{AppName} 安装程序", MbIconError);
             return 1;
         }
+
+        string? selected = BrowseForFolder(programFiles,
+            "选择简单刻录安装位置（将在其中创建 SimpleBurn 文件夹）");
+        if (selected is null) return 0;
+
+        string trimmed = selected.TrimEnd('\\');
+        string installDir = string.Equals(Path.GetFileName(trimmed), "SimpleBurn", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : Path.Combine(trimmed, "SimpleBurn");
+        string exePath = Path.Combine(installDir, ExeName);
+        string uninstallPath = Path.Combine(installDir, "Uninstall.ps1");
 
         int answer = MessageBoxW(IntPtr.Zero,
             $"将安装 {AppName} {Version} 到：\n{installDir}\n\n继续安装吗？",
@@ -60,6 +101,38 @@ internal static class Program
         {
             _ = MessageBoxW(IntPtr.Zero, $"安装失败：\n{ex.Message}", $"{AppName} 安装程序", MbIconError);
             return 1;
+        }
+    }
+
+    private static string? BrowseForFolder(string initialPath, string title)
+    {
+        var info = new BrowseInfo
+        {
+            hwndOwner = IntPtr.Zero,
+            pidlRoot = IntPtr.Zero,
+            pszDisplayName = new StringBuilder(260),
+            lpszTitle = title,
+            ulFlags = BifReturnOnlyFsDirs | BifNewDialogStyle | BifEditBox,
+            lpfn = (hwnd, msg, _, _) =>
+            {
+                if (msg == BffmInitialized)
+                    SendMessageW(hwnd, BffmSetSelectionW, (IntPtr)1, initialPath);
+                return 0;
+            },
+            lParam = IntPtr.Zero,
+            iImage = 0,
+        };
+
+        IntPtr pidl = SHBrowseForFolderW(ref info);
+        if (pidl == IntPtr.Zero) return null;
+        try
+        {
+            var path = new StringBuilder(260);
+            return SHGetPathFromIDListW(pidl, path) ? path.ToString() : null;
+        }
+        finally
+        {
+            CoTaskMemFree(pidl);
         }
     }
 
