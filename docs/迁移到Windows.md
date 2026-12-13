@@ -1,8 +1,8 @@
 # 迁移到 Windows 开发环境（2.6.23 之后）
 
 项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
-当前状态：Windows 端 2.6.26（DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
-DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收）
+当前状态：Windows 端 2.6.27（DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
+mac 端 mkisofs 参数修正中文 Joliet 名，待真机回归；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收）
 
 ## 一、先决条件
 
@@ -85,9 +85,9 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
   - **跨端验证（2026-12-13）**：Windows 端写了 3 个会话的 DVD-R 拿到 macOS，用同版本 `growisofs -M`
     继续追加成功 —— 说明 IMAPI 合并会话盘可以被 growisofs 继续追加（此前最大的风险项已排除）；
     mac 侧仍受系统限制，Finder 只挂第一会话，需用软件「会话浏览/导出」查看全部内容。
-- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.26 状态。
+- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.27 状态。
 
-## 附：跨端追加后 Windows 资源管理器列不出目录（2026-12-13，原因待确认）
+## 附：跨端追加后 Windows 资源管理器列不出目录（2026-12-13，2.6.27 已修）
 
 - 现象：Windows 写 3 会话 → macOS `growisofs -M` 追加 2 次（第 4 会话 SimpleBurn-2.6.26-win-x64.zip，
   第 5 会话 空转服务清理清单.h）→ 插回 Windows：`E:` 挂成 CDFS、卷标 SIMPLEBURN、Size=382976
@@ -95,12 +95,18 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
   一个条目都列不出来。
 - 数据本身完好：本软件「会话浏览」读到 5 个会话、逐会话文件齐全（第 5 会话 = 空转服务清理清单.h，10789 B），
   导出成功，用户界面可见。
-- 取证：第 5 会话 Joliet 根目录（LBA 152349）的文件记录 `nl=26`，实际只写了 18 字节 UCS-2
-  （空转服务清理清单.h）+ 8 字节 0 填充，且无 `;1` 版本后缀；对比第 4 会话（同为 mac 写入的合并会话）中文名
+- 取证：第 5 会话 Joliet 根目录（LBA 152349）的文件记录 `nl=26`，实际只写了 20 字节 UCS-2
+  （10 个字符「空转服务清理清单.h」）+ 6 字节 0 填充，且无 `;1` 版本后缀；对比第 4 会话（同为 mac 写入的合并会话）中文名
   记录长度与 UCS-2 字符数一致并带 `;1`。ISO9660 层名字被压成 `________.HTM;1`。
-- 判断（高置信、待 mac 侧复现）：mac 端 mkisofs（cdrtools）在 `-input-charset utf-8` + `-J` 时把 UTF-8 字节数
-  当作 Joliet 名字长度，非 ASCII 文件名尾部多出 0，Windows CDFS 解析该目录项失败，导致整目录枚举失败。
-- 待验证：mac 上追加一个纯 ASCII 文件名，再插回 Windows 看资源管理器能否列出目录。
+- 根因（mac 本机已复现）：mac 端 mkisofs 3.02a09 在 `-R -J -input-charset utf-8` 下，把 UTF-8 字节数当成
+  Joliet 名字长度，中文名被写成「内容截断 + 尾随 NUL」（`空转服务清理清单.h` → `空转服务清理清\0\0\0`，
+  `中文名字` → `中文名\0`），Windows CDFS 解析该目录项失败，整个目录枚举失败。
+  参数矩阵实测：`-R -J`（不带 charset）与 `-R -J -iso-level 4` 均正常，带 `-input-charset utf-8` 必坏。
+- 修复（2.6.27）：`SimpleBurn/Services/MacGrowisofsDriver.cs` 三处生成参数
+  （`BuildFirstSessionArguments` / `BuildAppendSessionArguments` / `BuildIsoArguments`）去掉
+  `-input-charset utf-8`；`SimpleBurn.Tests/CommandArgumentTests.cs` 断言改为 `DoesNotContain("-input-charset")`。
+- 探针：`scripts/mac-joliet-probe.py`（不烧盘，生成 ISO 后解析 Joliet 目录项，`nl` 与 UCS-2 长度不符即 BUG）。
+- 真机回归待做：mac 上用 2.6.27 追加一张含中文文件名的盘，插回 Windows 看资源管理器能否列出目录。
 - 影响：Windows 端本软件不受影响（走 SPTI 直读会话，不经 CDFS）；受影响的是资源管理器浏览。
 
 ## 六、与 mac 的差异（不要带过去）

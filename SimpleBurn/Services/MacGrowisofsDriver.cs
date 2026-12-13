@@ -166,9 +166,11 @@ internal static class MacGrowisofsDriver
         WithSpeed(speed,
         [
             "-Z", rawDevice,
+            // 不传 -input-charset utf-8：mkisofs 3.02a09 会把 UTF-8 字节数当成 Joliet 名长度，
+            // 中文名写成「内容截断 + 尾随 NUL」，Windows CDFS 解析整目录失败（2026-12-13 真机复现；
+            // 去掉该参数后 -R -J 产出的 Joliet 名正确）。
             "-R", "-J",
             "-V", SanitizeLabel(volumeLabel),
-            "-input-charset", "utf-8",
             stagingDirectory,
         ]);
 
@@ -179,7 +181,6 @@ internal static class MacGrowisofsDriver
             "-M", rawDevice,
             "-R", "-J",
             "-V", SanitizeLabel(volumeLabel),
-            "-input-charset", "utf-8",
             stagingDirectory,
         ]);
 
@@ -197,7 +198,8 @@ internal static class MacGrowisofsDriver
     {
         var args = new List<string>
         {
-            "-R", "-J", "-V", SanitizeLabel(volumeLabel), "-input-charset", "utf-8",
+            // 同上：不加 -input-charset utf-8，避免中文 Joliet 名被写坏。
+            "-R", "-J", "-V", SanitizeLabel(volumeLabel),
         };
         if (sessionStartLba > 0)
         {

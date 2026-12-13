@@ -19,8 +19,9 @@ public class CommandArgumentTests
         Assert.Contains("-R", args);
         Assert.Contains("-J", args);
         Assert.Equal("SIMPLEBURN", args[args.ToList().IndexOf("-V") + 1]);
-        Assert.Equal("-input-charset", args[args.ToList().IndexOf("-input-charset")]);
-        Assert.Equal("utf-8", args[args.ToList().IndexOf("-input-charset") + 1]);
+        // 不能带 -input-charset utf-8：mkisofs 3.02a09 会把中文 Joliet 名写成截断 + 尾随 NUL，
+        // 导致 Windows CDFS 列不出目录（2026-12-13 复现，去掉后 -R -J 正常）。
+        Assert.DoesNotContain("-input-charset", args);
         // 关键不变量：绝不能带 -dvd-compat，否则光盘会被封盘。
         Assert.DoesNotContain("-dvd-compat", args);
         Assert.Equal("/tmp/stage", args[^1]);
