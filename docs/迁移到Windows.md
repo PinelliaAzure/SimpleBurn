@@ -1,8 +1,9 @@
-# 迁移到 Windows 开发环境（2.6.23 之后）
+# 迁移到 Windows 开发环境（三端版本统一为 1.0.0）
 
 项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
-当前状态：Windows 端 2.6.27（DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
-mac 端 mkisofs 参数修正中文 Joliet 名，待真机回归；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收）
+当前状态：三端版本 **1.0.0**（2026-12-13 由 2.6.27 统一；历史修复记录里的 2.6.x 是当时的版本号）；
+Windows 端 DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
+mac 端 mkisofs 参数修正中文 Joliet 名，待真机回归；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收
 
 ## 一、先决条件
 
@@ -26,13 +27,13 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-x6
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-arm64
 ```
 
-产物：`dist/windows/SimpleBurn-<版本>-<RID>.zip`（内含 `app/SimpleBurn.exe`）。
-macOS 上交叉打包仍可用 `bash scripts/package-windows.sh <RID>`；
+产物：`dist/windows/SimpleBurn-<版本>-<RID>.exe`（单文件，自包含，双击即用，无需安装 .NET）。
+1.0.0 起不再打 zip；macOS 上交叉打包用 `bash scripts/package-windows.sh <RID>`（同一套单文件参数）；
 mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
 
 ## 四、迁移产物
 
-- 本目录已清理：`dist/` 只保留 2.6.17 与 2.6.23 两个版本的 zip（其余旧版本与解包目录已删），
+- 本目录已清理：`dist/` 只保留 1.0.0 的单文件 exe（历史 2.6.x 的 zip 与解包目录已全部删除），
   `bin/`、`obj/`、`.tmp/` 已删（Windows 上首次构建会重新生成）。
 - 仓库没有配置远端。推荐用 **git bundle** 迁移：
   `dist/SimpleBurn-all.bundle`（`git bundle create ... --all`）。
@@ -85,7 +86,41 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
   - **跨端验证（2026-12-13）**：Windows 端写了 3 个会话的 DVD-R 拿到 macOS，用同版本 `growisofs -M`
     继续追加成功 —— 说明 IMAPI 合并会话盘可以被 growisofs 继续追加（此前最大的风险项已排除）；
     mac 侧仍受系统限制，Finder 只挂第一会话，需用软件「会话浏览/导出」查看全部内容。
-- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.27 状态。
+- 历史 zip（2.6.17 等）已删除，回退请看 git 历史；源码树即 **1.0.0** 状态。
+
+## 七、Windows 单文件 exe 打包（1.0.0 起）
+
+- 命令：`scripts\package-windows.ps1 -Rid win-x64|win-arm64`，产物 `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.exe`
+  （实测 62.6 MB / 60.3 MB）。
+- 关键发布参数：`PublishSingleFile=true` + `IncludeNativeLibrariesForSelfExtract=true` +
+  `EnableCompressionInSingleFile=true` + `DebugType=none`；Avalonia/Skia 的原生 dll 会被塞进 exe，
+  首次启动解压到 `%TEMP%\.net\SimpleBurn\...`，冷启动比 zip 版慢 1–2 秒属正常。
+- 冒烟测试：`Start-Process dist\windows\SimpleBurn-1.0.0-win-x64.exe -PassThru`，10 秒后进程仍存活即通过。
+  注意 exe 清单是 `requireAdministrator`，应用会自提权，**普通权限的 `Stop-Process` 会被拒绝**（Access denied），
+  需要手动关窗口。
+- 踩坑（2026-12-13）：脚本用 `write` 工具写成 UTF-8 **无 BOM**，Windows PowerShell 5.1 按 ANSI 解析中文注释，
+  多字节序列里的字节被当成引号/括号，报 `Unexpected token ')'`。修法：`.ps1` 一律存 **UTF-8 with BOM**。
+- 清理策略：`dist/windows/` 只保留当前版本 exe；`dist/SHA256SUMS.txt` 覆盖 exe 与 zip。
+
+## 八、从 Windows 迁回 mac 打包
+
+仓库没有远端，两种方式二选一：
+
+1. **git bundle**（推荐）：`git bundle create dist/SimpleBurn-all.bundle --all`，mac 上
+   `git clone SimpleBurn-all.bundle SimpleBurn`，然后 `git checkout` 到需要的分支/提交。
+2. **直接拷贝工作目录**（排除 `bin/`、`obj/`、`.tmp/`、`dist/`）。
+
+mac 上出包：
+
+```bash
+dotnet build -p:UsedAvaloniaProducts=                 # 仅沙箱需要该参数，普通终端可省
+dotnet test -p:UsedAvaloniaProducts=                  # 基线 130/130
+./scripts/package-dmg.sh --rid osx-arm64              # 产物 dist/YinKe-1.0.0-osx-arm64.dmg
+./scripts/package-dmg.sh --rid osx-x64
+```
+
+- 版本号自动读 `SimpleBurn/SimpleBurn.csproj` 的 `<Version>`（当前 1.0.0），三端保持一致。
+- 回归项：中文文件名追加盘（见上一节），插回 Windows 用资源管理器验证目录可枚举。
 
 ## 附：跨端追加后 Windows 资源管理器列不出目录（2026-12-13，2.6.27 已修）
 

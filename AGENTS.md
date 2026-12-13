@@ -10,7 +10,8 @@
 
 ## 项目速览
 
-- 三端（macOS/Linux/Windows）光盘刻录：.NET 10 + Avalonia 12.1.2
+- 三端（macOS/Linux/Windows）光盘刻录：.NET 10 + Avalonia 12.1.2；**当前版本 1.0.0**
+  （2026-12-13 起 mac/linux/windows 三端版本号统一为 1.0.0，此前为 2.6.x）
 - 架构：共享 `IDiscService` + 平台服务类，无 `#if`，运行时判断；Windows 专属逻辑只在
   `SimpleBurn/Services/WindowsDiscService.cs`、`WindowsImapi.cs`、`SimpleBurn/Native/WindowsCdRom.cs`
 - 硬约束：改动共享代码必须保护 mac/linux 行为（只做增量分支）
@@ -35,8 +36,8 @@ powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-ar
 ```
 
 **每次代码改动后都要重新打包**（用户 2026-12-06 明确要求）：两个 rid 都打，
-`dist/windows/SimpleBurn-<版本>-win-{x64,arm64}.zip` + 更新 `dist/SHA256SUMS.txt`，
-并清掉上一版的 zip 与解包目录（`dist/windows/` 只留 2.6.17 回退包与当前版本）。
+Windows 产物是单文件 exe `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.exe` + 更新 `dist/SHA256SUMS.txt`，
+并清掉上一版的 exe 与解包目录（`dist/windows/` 只留当前版本）。
 
 迁移细节见 [docs/迁移到Windows.md](<docs/迁移到Windows.md>)。
 

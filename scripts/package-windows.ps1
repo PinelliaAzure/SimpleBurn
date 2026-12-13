@@ -1,6 +1,8 @@
-# 在 Windows 上打包（自包含 zip）。用法：
+﻿# 在 Windows 上打包为单文件 exe（自包含，免安装、无需 .NET 运行时）。用法：
 #   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-x64
 #   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Rid win-arm64
+#
+# 产物：dist/windows/SimpleBurn-<版本>-<Rid>.exe（单个文件，双击即用）
 param([string]$Rid = "win-x64")
 
 $ErrorActionPreference = "Stop"
@@ -10,27 +12,26 @@ $csproj = Get-Content "SimpleBurn/SimpleBurn.csproj" -Raw
 $version = [regex]::Match($csproj, '<Version>([^<]+)').Groups[1].Value
 if (-not $version) { throw "无法从 SimpleBurn/SimpleBurn.csproj 读取 Version" }
 
-$out = "dist/windows/SimpleBurn-$version-$Rid"
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-New-Item -ItemType Directory -Force -Path "$out/app" | Out-Null
+$publishDir = ".tmp/publish-$Rid"
+if (Test-Path $publishDir) { Remove-Item -Recurse -Force $publishDir }
 
-dotnet publish SimpleBurn/SimpleBurn.csproj -c Release -p:NuGetAudit=false `
-    -r $Rid --self-contained true -o "$out/app"
+# PublishSingleFile + IncludeNativeLibrariesForSelfExtract：把 Avalonia/Skia
+# 的原生 dll 一并塞进 exe，运行时解压到临时目录；压缩后单文件约 40 MB。
+$publishArgs = @(
+  "SimpleBurn/SimpleBurn.csproj", "-c", "Release", "-r", $Rid, "--self-contained", "true",
+  "-p:PublishSingleFile=true",
+  "-p:IncludeNativeLibrariesForSelfExtract=true",
+  "-p:EnableCompressionInSingleFile=true",
+  "-p:DebugType=none",
+  "-p:NuGetAudit=false",
+  "-o", $publishDir
+)
+& dotnet publish @publishArgs
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败（exit $LASTEXITCODE）" }
 
-$readme = @"
-简单刻录 $version ($Rid) — Windows 预览包
+New-Item -ItemType Directory -Force -Path "dist/windows" | Out-Null
+$exe = "dist/windows/SimpleBurn-$version-$Rid.exe"
+Copy-Item (Join-Path $publishDir "SimpleBurn.exe") $exe -Force
 
-运行：
-  进入 app 目录，双击 SimpleBurn.exe
-
-说明：
-  - 可擦写盘（DVD±RW / DVD-RAM / BD-RE）：整盘 UDF 2.01（与 Windows Live File System 互通）
-  - 一次性盘（DVD-R / DVD+R / CD-R / BD-R）：ISO9660+Joliet 多会话（系统内置 IMAPI）
-  - 追加刻录、会话浏览与导出、写后 SHA256 校验均已支持
-"@
-Set-Content -Path "$out/README.txt" -Value $readme -Encoding UTF8
-
-$zip = "dist/windows/SimpleBurn-$version-$Rid.zip"
-if (Test-Path $zip) { Remove-Item -Force $zip }
-Compress-Archive -Path $out -DestinationPath $zip
-Write-Host "WINDOWS_ARTIFACT=$zip"
+$size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+Write-Host "WINDOWS_ARTIFACT=$exe ($size MB)"
