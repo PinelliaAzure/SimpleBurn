@@ -1,7 +1,8 @@
 # 迁移到 Windows 开发环境（2.6.23 之后）
 
 项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
-当前状态：Windows 端 2.6.24（DVD-R 多会话追加 + DVD+RW 三档格式化重试已实现；2.6.23 那张 +RW 的失败已定位到驱动器/介质层的 03/73/03，待换新盘验收）
+当前状态：Windows 端 2.6.26（DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
+DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收）
 
 ## 一、先决条件
 
@@ -9,13 +10,13 @@
   - 验证：`dotnet --version` 输出 10.x
 - Git for Windows（可选；仓库没有远端，仅需本地提交）
 - 无需 Avalonia 沙箱参数 —— 之前命令里的 `-p:UsedAvaloniaProducts=` 只是本机沙箱环境用的，
-  **Windows 上直接 `dotnet build` 即可**（已在本机验证不带该参数可构建、128/128 测试通过）。
+  **Windows 上直接 `dotnet build` 即可**（已在本机验证不带该参数可构建、130/130 测试通过）。
 
 ## 二、构建 / 测试
 
 ```powershell
 dotnet build
-dotnet test        # 基线 128/128
+dotnet test        # 基线 130/130
 ```
 
 ## 三、打包
@@ -67,9 +68,16 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
     `BurnImage` 增加 `forceOverwrite` 参数并设 `ForceOverwrite`（+RW 未格式化时 IMAPI 视为非空白）；
     新增 `TrySetWriteSpeed` 用 `SetWriteSpeed(speed, out rotationTypeIsSetBySpeed)` 代替不存在的
     `RequestedSpeed` 属性。
-  - DVD-R 多会话：关闭会话固定很慢（该驱动器 ~6–15 分钟），2.6.21/2.6.22 已把等待放宽到 30 分钟并加
-    进度日志；旧盘残局不再建议追加。
-- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.24 状态。
+  - DVD-R 多会话追加（`2.6.26` 修复）：旧实现用 SPTI 以「独立会话」方式追加，新会话没有指向上一个
+    会话的文件系统指针，**Windows 只挂载第一个会话 → 追加的文件在资源管理器里看不见**（真机实测：
+    第 2 会话写入成功、`Sessions=2`，但只见到第 1 会话的两个文件；`probe raw` 复核第 2 会话开头只有
+    ISO9660 的 `CD001`，没有 UDF 的 `BEA01/NSR02`）。现改为走 IMAPI `IDiscFormat2Data` +
+    `MultisessionInterfaces` + `ImportFileSystem()` 合并续写（`SimpleBurn/Services/WindowsDiscService.cs`
+    追加分支只对 `+RW` 保留 SPTI 整盘写入），第 2 张盘实测：第 1 会话后追加几十秒完成，三个文件
+    同时可见、提示`现为第 2 会话，盘片仍可追加`。合并续写也顺带消除了 SPTI 关闭轨道/会话的长时间等待。
+  - SPTI 关闭会话固定很慢（该驱动器 ~6–15 分钟，2.6.21/2.6.22 已把等待放宽到 30 分钟并加进度日志）；
+    2.6.26 起追加不再走这条路径，旧盘残局仍建议整盘弃用。
+- 老版本 zip（2.6.17）保留作为回退参考；源码树即 2.6.26 状态。
 
 ## 六、与 mac 的差异（不要带过去）
 

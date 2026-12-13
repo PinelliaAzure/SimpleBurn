@@ -8,15 +8,16 @@
 > `源转录/` 下的历史对话是当时的原始记录，正文未改写，其中的旧绝对路径已失效——
 > **照此映射换算即可**，不代表文件丢失。产品显示名仍是「简单刻录」。
 
-## 项目现状（截至 2026-12-06）
+## 项目现状（截至 2026-12-13）
 
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
-- 版本 **2.6.25**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包），
-  Windows 2.6.25 含 +RW 未格式化盘判据、FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复（`DisableConsumerFirmwareSync` / `ForceOverwrite` / `SetWriteSpeed`），**待换新 DVD+RW 真机复测**
+- 版本 **2.6.26**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
+  Windows 2.6.26 含 DVD-R 多会话追加改走 IMAPI 合并续写（真机验收通过）、+RW 未格式化判据、
+  FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复，**+RW 仍待换新盘真机复测**
 - 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
-  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.25-win-{x64,arm64}.zip`；**每次改动后都重打包**）
-- **遗留事项**：① 换新 DVD+RW 复测 2.6.25 整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
+  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.26-win-{x64,arm64}.zip`；**每次改动后都重打包**）
+- **遗留事项**：① 换新 DVD+RW 复测整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
   ② Linux 麒麟真机复测（代码自 2.6.10 未变）
   ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
 
@@ -30,6 +31,7 @@
 | Linux 可擦写 + mac 回归（2.6.13） | [2026-12-04-linux可擦写整盘重写与mac回归.md](<2026-12-04-linux可擦写整盘重写与mac回归.md>) | +RW 不能手动 dd/format、`BG Format Status: suspended` 是正常态；mac 上 +RW 必须先 drutil 擦除（2.6.11/12 删除即回归），会弹盘属正常 |
 | Windows 适配 | [session-cba9e012](<源转录/session-cba9e012-windows端适配.md>) | IMAPI2 COM+format.com+ISO9660/Joliet 多会话；关键根因：`IOCTL_CDROM_READ_TOC_EX.Format` 须 0x00(TOC)，0x01(SESSIONINFO)只回末两条="会话 2 个"假象；整盘设备=`\\.\CdRom{N}`；SCSI 直通逐轨枚举（VM 被封 50/1450）；设备枚举 15s 缓存 |
 | Windows +RW 格式化失败（2.6.24） | [2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md](<2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md>) | 未格式化 +RW 占位轨（`start=16580608 size=0 nwa_v=0`）被算成 1 会话 → 改 `IsUnformattedPlaceholder`；空白盘沿用旧卷容量显示「已用满」→ 改用力标称容量；FORMAT UNIT 由单档改三档（`blocks IMMED 0x26` → `0 IMMED 0x26` → `0 基础 0x00`）+ 失败复位；真机两次实测 sense `03/73/03`/`03/0C/00`（次序随机）判旧盘/驱动层故障，需换新盘复测 |
+| Windows DVD-R 追加（2.6.26） | [2026-12-13-windows-dvd-r多会话追加修复与2.6.26.md](<2026-12-13-windows-dvd-r多会话追加修复与2.6.26.md>) | 现象「追加成功但新文件看不见」；根因 SPTI 独立会话无跨会话文件系统指针、Windows 只挂首会话；`raw` 取证第 2 会话仅 `CD001` 无 `BEA01/NSR02`；修复：追加改走 IMAPI `MultisessionInterfaces`+`ImportFileSystem()` 合并续写（`if (plusRw || append)` 收窄为 `if (plusRw)`），真机三文件全可见、几十秒完成 |
 
 ## 源转录格式
 

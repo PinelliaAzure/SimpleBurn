@@ -654,7 +654,7 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                     Report(30, "擦除光盘", "擦除可重写介质");
                     await TryQuickEraseAsync(letter, ct).ConfigureAwait(false);
                 }
-                if (plusRw || append)
+                if (plusRw)
                 {
                     try
                     {
@@ -683,7 +683,11 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
                         }
                     }
                 }
-                if (!nativeDone)
+                // 追加写入（DVD-R 已有会话）必须走 IMAPI 的「导入旧会话再写」合并语义：
+                // SPTI 独立会话（CreateIsoFile + WriteImage）写出的新会话没有指向上一个会话的
+                // 文件系统指针，Windows 只挂载首个会话 → 新文件在资源管理器里看不见，
+                // 而挂载末会话的读取器又会丢掉旧文件（2.6.25 真机实测）。
+                if (!nativeDone && !append)
                 {
                     // 2.6.20：回退 IMAPI 之前先复查盘面 —— 原生写入可能其实已经落盘
                     // （驱动器后台收尾超过 TUR 窗口时 close 会超时误报失败，2.6.19 真机实测）。
