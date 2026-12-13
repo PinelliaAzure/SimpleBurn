@@ -1,4 +1,4 @@
-# AI 对话记录 · 简单刻录（AI 上下文恢复入口）
+﻿# AI 对话记录 · 简单刻录（AI 上下文恢复入口）
 
 > **本目录是给 AI 看的**：新会话/换电脑后，AI 先读本文件恢复项目背景，再按需读对应战役的完整对话。
 > 协作惯例见 [docs/AI协作惯例.md](<../AI协作惯例.md>)。
@@ -12,14 +12,15 @@
 
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
-- 版本 **2.6.26**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
+- 版本 **2.6.27**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
   Windows 2.6.26 已真机验收 DVD-R 首刻 + 连续 3 会话追加（IMAPI 合并续写，追加几十秒完成、全部文件可见）、
   +RW 未格式化判据、FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复，**+RW 仍待换新盘真机复测**
 - 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
-  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.26-win-{x64,arm64}.zip`；**每次改动后都重打包**）
+  `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.27-win-{x64,arm64}.zip`；**每次改动后都重打包**）
 - **遗留事项**：① 换新 DVD+RW 复测整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
   ② Linux 麒麟真机复测（代码自 2.6.10 未变）
   ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
+  ④ 2.6.27 修复 mac 端 mkisofs -input-charset utf-8 写坏中文 Joliet 名（Windows 资源管理器列不出目录），已在 mac 本机用参数矩阵复现根因，**待 2.6.27 真机回归**（mac 烧含中文名的追加盘 → 插回 Windows 看资源管理器）
 
 ## 四场战役（完整对话在 源转录/）
 
