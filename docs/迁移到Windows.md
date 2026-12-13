@@ -41,7 +41,14 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
 
 - SPTI 直通在 Windows 真机可用（沙箱环境曾把 SCSI 直通封掉，很多路径当时无法验证）。
 - 打开日志：软件「打开日志文件」按钮；`[原生写入]` / `[Windows]` 开头的行最关键。
-- 当前已知问题（2.6.24）：
+- **DVD-R 一次性写入三端验证通过（2026-12-13 11:08–11:11，2.6.25 真机）**：新 DVD-R（Verbatim 类）
+  完全推入后 `State=Blank / MediaType=DVD-R / 4.7GB`；`WindowsDiscService.WriteAsync` 走 IMAPI
+  `IDiscFormat2Data`，57KB ISO 写入耗时 91s（含关闭会话），随后「校验光盘」重读会话通过：
+  `现为第 1 会话，盘片仍可追加`；盘上 `hello.txt`(69B)/`note.txt`(11B) 可正常读出，TOC 显示
+  会话 1 数据轨（start=0 size=65264）+ 会话 2 空白占位轨（start=93952），与预期一致。
+  注意：`probe` 对 DVD-R 也打印 `IsFormattedRewritable=True`（来自 TOC 已关闭会话的 formatted 位），
+  仅用于可擦写判据、不影响 DVD-R 走一次写路径；空白 DVD-R 该字段为 False。
+- 当前已知问题（2.6.25）：
   - DVD+RW 未格式化盘（2.6.24 真机两次实测，2026-12-06 18:02 / 18:04）：
     `READ FORMAT CAPACITIES(0x23)` 被该 USB 桥接以 `ioctl 失败（50）` 拒绝 → 轨道信息判定未格式化 →
     SPTI FORMAT UNIT 三档全败：`2295104 块 IMMED(0x26)` → `03/73/03` 或 `03/0C/00`（两次次序不同，
