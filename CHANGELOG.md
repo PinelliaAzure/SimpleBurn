@@ -23,7 +23,7 @@
 - Windows DVD+RW 未格式化盘仍需换新盘复测；旧盘多条通道被介质/驱动层拒绝。
 - Linux 麒麟 1.0.0 包、mac DVD+RW 新盘、mac DVD-RAM/BD-RE、DVD+R/CD-R/BD-R 仍待真机验证。
 - Windows 写入后锁卷/卸载、多刻录机空白盘配对、`CreateIsoFile` startLba 偏移尚未实现。
-- Windows 安装器尚未在 Windows 真机跑完整安装/卸载流程。
+- Windows 安装器已确认安装流程可用；卸载流程仍待完整复测。
 - universal binary、自动更新、Linux x64 包尚未提供。
 
 完整状态见 [docs/功能状态.md](docs/功能状态.md)，验证步骤见 [docs/验证清单.md](docs/验证清单.md)。
