@@ -50,4 +50,4 @@ Windows 产物是单文件 exe `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.ex
 ## 存档惯例
 
 阶段性工作结束时，把完整对话整理进 `docs/AI对话记录/`（给 AI 恢复上下文用，不是给人看的），
-规则见 [docs/AI协作惯例.md](<docs/AI协作惯例.md>)，随 git 提交。
+规则见 [docs/AI对话记录/协作惯例.md](<docs/AI对话记录/协作惯例.md>)，随 git 提交。
