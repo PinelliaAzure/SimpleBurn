@@ -13,7 +13,7 @@
 - **写后校验**：支持写后校验、SHA-256 清单、速度选择、写完后弹出。
 - **诊断页**：工具路径/版本、驱动器状态、权限检查、冲突进程；mac 增加 xorriso/Joliet 检查。
 - **打包**：macOS arm64/x64 DMG、Linux arm64 tar/deb、Windows x64/arm64 单文件 exe；`SHA256SUMS.txt`。
-- **Windows 安装版**：新增 `*-setup.exe`，启动时可选择安装文件夹（默认 `Program Files\SimpleBurn`），创建开始菜单/桌面快捷方式和卸载项。
+- **Windows 安装版**：新增 `*-setup.exe`，启动时可选择安装文件夹（默认 `Program Files\SimpleBurn`），创建开始菜单/桌面快捷方式和卸载项；选择框失败/取消时回退默认路径，并写 `%TEMP%\SimpleBurnSetup.log` 便于排障。
 - **Windows exe 图标**：嵌入 `ApplicationIcon`，资源管理器不再显示默认图标。
 - **Windows 长路径**：manifest 增加 `longPathAware`。
 - **Windows 空白/未挂载盘**：单刻录机场景增加回退识别。

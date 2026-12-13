@@ -34,7 +34,7 @@ internal static class Program
     {
         public IntPtr hwndOwner;
         public IntPtr pidlRoot;
-        public StringBuilder pszDisplayName;
+        public IntPtr pszDisplayName;
         public string lpszTitle;
         public uint ulFlags;
         public BrowseCallbackProc lpfn;
@@ -57,18 +57,59 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
-        string programFiles = Environment.GetEnvironmentVariable("ProgramW6432")
-            ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string logPath = Path.Combine(Path.GetTempPath(), "SimpleBurnSetup.log");
+        void Log(string message)
+        {
+            try
+            {
+                File.AppendAllText(logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}",
+                    Encoding.UTF8);
+            }
+            catch { /* 日志失败不能影响安装 */ }
+        }
+
+        Log($"start version={Version}");
+        string programFiles = Environment.GetEnvironmentVariable("ProgramW6432") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(programFiles))
+            programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (string.IsNullOrWhiteSpace(programFiles))
+            programFiles = @"C:\Program Files";
+        Log($"programFiles={programFiles}");
 
         if (Process.GetProcessesByName("SimpleBurn").Length > 0)
         {
+            Log("SimpleBurn is running, abort");
             _ = MessageBoxW(IntPtr.Zero, "简单刻录正在运行，请先退出应用再安装。", $"{AppName} 安装程序", MbIconError);
             return 1;
         }
 
-        string? selected = BrowseForFolder(programFiles,
-            "选择简单刻录安装位置（将在其中创建 SimpleBurn 文件夹）");
-        if (selected is null) return 0;
+        string? selected = null;
+        try
+        {
+            Log("open folder picker");
+            selected = BrowseForFolder(programFiles,
+                "选择简单刻录安装位置（将在其中创建 SimpleBurn 文件夹）");
+            Log($"folder picker result={selected ?? "<null>"}");
+        }
+        catch (Exception ex)
+        {
+            Log($"folder picker failed: {ex}");
+        }
+
+        if (selected is null)
+        {
+            string fallback = Path.Combine(programFiles, "SimpleBurn");
+            int useDefault = MessageBoxW(IntPtr.Zero,
+                $"没有选择安装文件夹。\n\n是否使用默认路径？\n{fallback}",
+                $"{AppName} 安装程序", MbYesNo | MbIconQuestion);
+            if (useDefault != IdYes)
+            {
+                Log("user cancelled at fallback");
+                return 0;
+            }
+            selected = programFiles;
+        }
 
         string trimmed = selected.TrimEnd('\\');
         string installDir = string.Equals(Path.GetFileName(trimmed), "SimpleBurn", StringComparison.OrdinalIgnoreCase)
@@ -76,19 +117,29 @@ internal static class Program
             : Path.Combine(trimmed, "SimpleBurn");
         string exePath = Path.Combine(installDir, ExeName);
         string uninstallPath = Path.Combine(installDir, "Uninstall.ps1");
+        Log($"installDir={installDir}");
 
         int answer = MessageBoxW(IntPtr.Zero,
             $"将安装 {AppName} {Version} 到：\n{installDir}\n\n继续安装吗？",
             $"{AppName} 安装程序", MbYesNo | MbIconQuestion);
-        if (answer != IdYes) return 0;
+        if (answer != IdYes)
+        {
+            Log("user cancelled at confirm");
+            return 0;
+        }
 
         try
         {
             Directory.CreateDirectory(installDir);
+            Log("extract payload");
             ExtractPayload(exePath);
+            Log("write uninstall script");
             WriteUninstallScript(uninstallPath);
+            Log("create shortcuts");
             CreateShortcuts(installDir, exePath, uninstallPath);
+            Log("write uninstall registry");
             WriteUninstallRegistry(installDir, exePath, uninstallPath);
+            Log("install complete");
 
             int run = MessageBoxW(IntPtr.Zero,
                 $"{AppName} {Version} 安装完成。\n\n是否立即启动？",
@@ -99,40 +150,51 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            _ = MessageBoxW(IntPtr.Zero, $"安装失败：\n{ex.Message}", $"{AppName} 安装程序", MbIconError);
+            Log($"install failed: {ex}");
+            _ = MessageBoxW(IntPtr.Zero,
+                $"安装失败：\n{ex.Message}\n\n日志：{logPath}",
+                $"{AppName} 安装程序", MbIconError);
             return 1;
         }
     }
 
     private static string? BrowseForFolder(string initialPath, string title)
     {
-        var info = new BrowseInfo
-        {
-            hwndOwner = IntPtr.Zero,
-            pidlRoot = IntPtr.Zero,
-            pszDisplayName = new StringBuilder(260),
-            lpszTitle = title,
-            ulFlags = BifReturnOnlyFsDirs | BifNewDialogStyle | BifEditBox,
-            lpfn = (hwnd, msg, _, _) =>
-            {
-                if (msg == BffmInitialized)
-                    SendMessageW(hwnd, BffmSetSelectionW, (IntPtr)1, initialPath);
-                return 0;
-            },
-            lParam = IntPtr.Zero,
-            iImage = 0,
-        };
-
-        IntPtr pidl = SHBrowseForFolderW(ref info);
-        if (pidl == IntPtr.Zero) return null;
+        IntPtr display = Marshal.AllocHGlobal(260 * 2);
         try
         {
-            var path = new StringBuilder(260);
-            return SHGetPathFromIDListW(pidl, path) ? path.ToString() : null;
+            var info = new BrowseInfo
+            {
+                hwndOwner = IntPtr.Zero,
+                pidlRoot = IntPtr.Zero,
+                pszDisplayName = display,
+                lpszTitle = title,
+                ulFlags = BifReturnOnlyFsDirs | BifNewDialogStyle | BifEditBox,
+                lpfn = (hwnd, msg, _, _) =>
+                {
+                    if (msg == BffmInitialized)
+                        SendMessageW(hwnd, BffmSetSelectionW, (IntPtr)1, initialPath);
+                    return 0;
+                },
+                lParam = IntPtr.Zero,
+                iImage = 0,
+            };
+
+            IntPtr pidl = SHBrowseForFolderW(ref info);
+            if (pidl == IntPtr.Zero) return null;
+            try
+            {
+                var path = new StringBuilder(260);
+                return SHGetPathFromIDListW(pidl, path) ? path.ToString() : null;
+            }
+            finally
+            {
+                CoTaskMemFree(pidl);
+            }
         }
         finally
         {
-            CoTaskMemFree(pidl);
+            Marshal.FreeHGlobal(display);
         }
     }
 
