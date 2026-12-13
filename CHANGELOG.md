@@ -13,6 +13,8 @@
 - **写后校验**：支持写后校验、SHA-256 清单、速度选择、写完后弹出。
 - **诊断页**：工具路径/版本、驱动器状态、权限检查、冲突进程；mac 增加 xorriso/Joliet 检查。
 - **打包**：macOS arm64/x64 DMG、Linux arm64 tar/deb、Windows x64/arm64 单文件 exe；`SHA256SUMS.txt`。
+- **Windows 安装版**：新增 `*-setup.exe`，安装到 `Program Files\SimpleBurn`，创建开始菜单/桌面快捷方式和卸载项。
+- **Windows exe 图标**：嵌入 `ApplicationIcon`，资源管理器不再显示默认图标。
 - **Windows 长路径**：manifest 增加 `longPathAware`。
 - **Windows 空白/未挂载盘**：单刻录机场景增加回退识别。
 
@@ -21,6 +23,7 @@
 - Windows DVD+RW 未格式化盘仍需换新盘复测；旧盘多条通道被介质/驱动层拒绝。
 - Linux 麒麟 1.0.0 包、mac DVD+RW 新盘、mac DVD-RAM/BD-RE、DVD+R/CD-R/BD-R 仍待真机验证。
 - Windows 写入后锁卷/卸载、多刻录机空白盘配对、`CreateIsoFile` startLba 偏移尚未实现。
+- Windows 安装器尚未在 Windows 真机跑完整安装/卸载流程。
 - universal binary、自动更新、Linux x64 包尚未提供。
 
 完整状态见 [docs/功能状态.md](docs/功能状态.md)，验证步骤见 [docs/验证清单.md](docs/验证清单.md)。

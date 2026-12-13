@@ -31,8 +31,10 @@
 | macOS Intel | `SimpleBurn-1.0.0-osx-x64.dmg` |
 | 麒麟 V10 / 飞腾 arm64 | `SimpleBurn-1.0.0-linux-arm64.tar.gz` |
 | 麒麟 V10 / 飞腾 arm64 | `simpleburn_1.0.0_arm64.deb` |
-| Windows x64 | `SimpleBurn-1.0.0-win-x64.exe` |
-| Windows arm64 | `SimpleBurn-1.0.0-win-arm64.exe` |
+| Windows x64（安装版，推荐） | `SimpleBurn-1.0.0-win-x64-setup.exe` |
+| Windows arm64（安装版，推荐） | `SimpleBurn-1.0.0-win-arm64-setup.exe` |
+| Windows x64（便携版） | `SimpleBurn-1.0.0-win-x64.exe` |
+| Windows arm64（便携版） | `SimpleBurn-1.0.0-win-arm64.exe` |
 | 校验 | `SHA256SUMS.txt` |
 
 三端均为自包含发布，目标机无需安装 .NET。macOS DMG 为 ad-hoc 签名，首次打开如被 Gatekeeper 拦截，右键 → 打开。
@@ -94,7 +96,9 @@ brew install dvd+rw-tools cdrtools xorriso
 
 ### Windows 11
 
-单文件 exe，双击运行；manifest 声明管理员权限，启动时由 UAC 提权。写入和读盘都依赖管理员权限。
+推荐使用 `*-setup.exe`：双击安装到 `Program Files\SimpleBurn`，自动创建开始菜单/桌面快捷方式和卸载项；写入和读盘依赖管理员权限。
+
+也可以直接用便携版单文件 exe，双击运行；manifest 声明管理员权限，启动时由 UAC 提权。exe 已嵌入应用图标。
 
 ## 构建与测试
 
@@ -126,6 +130,10 @@ scripts/package-deb.sh
 # Windows（macOS 交叉打包 / Windows 本机）
 scripts/package-windows.sh win-x64
 scripts/package-windows.sh win-arm64
+
+# Windows 安装版 setup.exe（先打便携 exe，再嵌入安装器）
+scripts/package-windows-installer.sh win-x64
+scripts/package-windows-installer.sh win-arm64
 ```
 
 产物在 `dist/`，校验清单是 `dist/SHA256SUMS.txt`。版本号唯一来源：`SimpleBurn/SimpleBurn.csproj` 的 `<Version>`。
@@ -133,9 +141,10 @@ scripts/package-windows.sh win-arm64
 ## 项目结构
 
 ```
-SimpleBurn/          Avalonia 应用、平台服务、原生调用
-SimpleBurn.Tests/    xUnit 测试（131）
-scripts/             DMG / deb / Windows 打包，介质探针
+SimpleBurn/             Avalonia 应用、平台服务、原生调用
+SimpleBurn.Installer/   Windows setup.exe 安装器
+SimpleBurn.Tests/       xUnit 测试（131）
+scripts/                DMG / deb / Windows 打包，介质探针
 docs/                架构、功能状态、验证清单、AI 对话记录
 dist/                本地构建产物（gitignore）
 ```

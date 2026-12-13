@@ -4,6 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <Deterministic>true</Deterministic>
+    <!-- 仓库使用 SHA-256 对象格式，Microsoft.SourceLink.GitHub 仍按 40 位 SHA-1 校验会报错；本项目不需要 SourceLink。 -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <SourceLinkCreate>false</SourceLinkCreate>
   </PropertyGroup>
   <PropertyGroup>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
