@@ -20,7 +20,9 @@ macOS 系统的 DiscRecording（drutil / hdiutil，含 `-noforceclose`）对 DVD
 | Windows 端可读取追加后的合并内容 | ✅ 用户真机验证 |
 | Kylin ARM64 端读取（会话列表 / 展开 / 导出） | ✅ 已验证（26 会话盘，导出 SHA-256 与源文件一致） |
 | Kylin ARM64 端写入与追加 | ✅ 已验证（在已有 26 会话的 DVD-R 上追加为第 27、28 会话，macOS 读回正常） |
-| 任意端初始化 → 任意端追加 | ⚠️ 部分成立（mac→Kylin、mac↔Win 已验证；Kylin 初始化 → mac 追加、Win 初始化 → mac 追加待测） |
+| **Windows 初始化 + 连续追加 → macOS 继续追加** | ✅ 已验证（2026-12-13，Windows 端 3 会话的合并续写盘拿到 mac 上追加成功——合并会话盘可被 growisofs `-M` 继续追加，此前列为最大风险项） |
+| Kylin 初始化 → mac 追加 / Kylin 初始化 → Windows 追加 | ⚠️ 待测（代码路径同构，未真机验证） |
+| macOS 直接挂载追加后的盘 | ⚠️ 系统限制：只挂第一会话，需用软件「会话浏览/导出」查看 |
 
 ---
 
