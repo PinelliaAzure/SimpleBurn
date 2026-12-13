@@ -21,14 +21,21 @@ namespace SimpleBurn.Services;
 ///     DVD-R 写成 complete（Sessions 1 / Space Free 0 / DVD-ROM），无法追加。
 ///   - growisofs 走 Apple SCSI 传输（IOKit），普通用户即可写盘，不需要 sudo。
 ///
-/// 已知兼容问题：growisofs 追加时会把上一会话镜像通过标准输入交给 mkisofs
-/// （`mkisofs -M -`），而 Homebrew/cdrtools 的 mkisofs 不支持 stdin；
-/// 这里生成一个包装脚本，把 stdin 转存为临时文件后转调真正的 mkisofs。
+/// 已知兼容问题：
+///   - growisofs 追加时会把上一会话镜像通过标准输入交给 mkisofs
+///     （`mkisofs -M -`），而 Homebrew/cdrtools 的 mkisofs 不支持 stdin；
+///     这里生成一个包装脚本，把 stdin 转存为临时文件后转调真正的 ISO 生成器。
+///   - cdrtools 3.02a09 的 mkisofs 无法正确处理 UTF-8 文件名：不加 `-input-charset`
+///     时把 UTF-8 字节逐个当成 Latin-1 字符（Windows 资源管理器能列出文件但中文乱码）；
+///     加了 `-input-charset utf-8` 又会把中文 Joliet 名截断并补 NUL（目录枚举失败）。
+///     因此 ISO 生成优先走 `xorriso -as mkisofs -input-charset utf-8`，
+///     只有 xorriso 缺失时才回退到 mkisofs（ASCII 名不受影响）。
 /// </summary>
 internal static class MacGrowisofsDriver
 {
     public const string GrowisofsTool = "growisofs";
     public const string MkisofsTool = "mkisofs";
+    public const string XorrisoIsoTool = "xorriso";
     public const string MediaInfoTool = "dvd+rw-mediainfo";
 
     private static readonly string[] ToolDirs =
@@ -55,6 +62,20 @@ internal static class MacGrowisofsDriver
 
     public static bool IsAvailable() =>
         File.Exists(ResolveTool(GrowisofsTool)) && File.Exists(ResolveTool(MkisofsTool));
+
+    public static bool IsXorrisoAvailable() => File.Exists(ResolveTool(XorrisoIsoTool));
+
+    /// <summary>
+    /// ISO 生成命令：优先 `xorriso -as mkisofs -input-charset utf-8`，否则回退 mkisofs。
+    /// xorriso 的命令行与 mkisofs 兼容，growisofs 的 MKISOFS 包装脚本也直接复用这套前缀。
+    /// </summary>
+    internal static (string Path, IReadOnlyList<string> PrefixArgs) ResolveIsoBuilder()
+    {
+        string xorriso = ResolveTool(XorrisoIsoTool);
+        if (File.Exists(xorriso))
+            return (xorriso, new[] { "-as", "mkisofs", "-input-charset", "utf-8", "-output-charset", "utf-8" });
+        return (ResolveTool(MkisofsTool), Array.Empty<string>());
+    }
 
     // ------------------------------------------------------------------
     // 媒体信息
@@ -166,9 +187,9 @@ internal static class MacGrowisofsDriver
         WithSpeed(speed,
         [
             "-Z", rawDevice,
-            // 不传 -input-charset utf-8：mkisofs 3.02a09 会把 UTF-8 字节数当成 Joliet 名长度，
-            // 中文名写成「内容截断 + 尾随 NUL」，Windows CDFS 解析整目录失败（2026-12-13 真机复现；
-            // 去掉该参数后 -R -J 产出的 Joliet 名正确）。
+            // 字符集参数由 MKISOFS 包装脚本统一补（优先 xorriso -as mkisofs -input-charset utf-8）。
+            // 不能在 growisofs 参数里直接放 -input-charset：回退到 cdrtools 3.02a09 的 mkisofs 时
+            // 会把中文 Joliet 名截断并补 NUL，Windows CDFS 整目录枚举失败。
             "-R", "-J",
             "-V", SanitizeLabel(volumeLabel),
             stagingDirectory,
@@ -198,7 +219,8 @@ internal static class MacGrowisofsDriver
     {
         var args = new List<string>
         {
-            // 同上：不加 -input-charset utf-8，避免中文 Joliet 名被写坏。
+            // 字符集参数由调用方按所用工具补：xorriso 用 -input-charset utf-8，
+            // 回退 mkisofs 时不加（cdrtools 3.02a09 加了会截断中文 Joliet 名）。
             "-R", "-J", "-V", SanitizeLabel(volumeLabel),
         };
         if (sessionStartLba > 0)
@@ -221,10 +243,17 @@ internal static class MacGrowisofsDriver
         return merged;
     }
 
-    /// <summary>growisofs 的输出文件：调用传入的 mkisofs，但把 `-M -`（stdin）转成临时文件。</summary>
-    internal static string BuildMkisofsWrapperScript(string realMkisofsPath, string rawDevice = "")
+    /// <summary>
+    /// growisofs 的 MKISOFS 包装脚本：调用传入的 ISO 生成器，把 `-M -`（stdin）转成临时文件。
+    /// prefixArgs 用于把 xorriso 变成 mkisofs 兼容模式（`-as mkisofs -input-charset utf-8`）。
+    /// </summary>
+    internal static string BuildMkisofsWrapperScript(
+        string realMkisofsPath, string rawDevice = "", IReadOnlyList<string>? prefixArgs = null)
     {
-        string quoted = realMkisofsPath.Replace("'", "'\\''");
+        string quoted = QuoteShell(realMkisofsPath);
+        string prefix = prefixArgs is { Count: > 0 }
+            ? " " + string.Join(" ", prefixArgs.Select(QuoteShell))
+            : string.Empty;
         string block = System.Text.RegularExpressions.Regex.Match(rawDevice, @"r?(disk\d+)").Groups[1].Value;
         return "#!/bin/bash\n" +
                "# growisofs 追加会话时用 \"-M -\" 从 stdin 传上一会话镜像；cdrtools 的 mkisofs\n" +
@@ -249,11 +278,13 @@ internal static class MacGrowisofsDriver
                "    *) args+=(\"$1\"); shift ;;\n" +
                "  esac\n" +
                "done\n" +
-               "'" + quoted + "' \"${args[@]}\"\n" +
+               quoted + prefix + " \"${args[@]}\"\n" +
                "status=$?\n" +
                "[ -n \"$tmp\" ] && rm -f \"$tmp\"\n" +
                "exit $status\n";
     }
+
+    private static string QuoteShell(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
     /// <summary>drutil list 输出里找第一个可刻录驱动器编号；找不到返回 "1"（drutil 默认）。</summary>
     internal static string ParseDriveIndex(string listOutput)
@@ -291,19 +322,41 @@ internal static class MacGrowisofsDriver
         string staging, string volumeLabel, string isoPath,
         Action<string> logLine, CancellationToken ct, int sessionStartLba = 0)
     {
-        string mkisofs = ResolveTool(MkisofsTool);
-        var psi = new ProcessStartInfo(mkisofs)
+        var (isoTool, isoPrefix) = ResolveIsoBuilder();
+        var psi = new ProcessStartInfo(isoTool)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        // GUI 进程从 Finder 启动时没有终端 locale；显式给 UTF-8，避免 xorriso/libisofs
+        // 在某些环境里退回单字节字符集（实测曾把中文 Joliet 名写成 UTF-8 字节直映）。
+        if (OperatingSystem.IsMacOS())
+        {
+            psi.Environment["LANG"] = "en_US.UTF-8";
+            psi.Environment["LC_ALL"] = "en_US.UTF-8";
+        }
+        foreach (string a in isoPrefix) psi.ArgumentList.Add(a);
         foreach (string a in BuildIsoArguments(staging, volumeLabel, isoPath, sessionStartLba))
             psi.ArgumentList.Add(a);
 
-        logLine("生成镜像：用 mkisofs 打包临时目录（可由上层脚本调用合并或独立镜像）。");
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 mkisofs。");
+        string commandLine = string.Join(" ", new[] { isoTool }.Concat(psi.ArgumentList)
+            .Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+        logLine($"ISO 生成命令：{commandLine}");
+        try
+        {
+            string staged = string.Join("、", Directory.EnumerateFileSystemEntries(staging)
+                .Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal));
+            logLine($"暂存文件：{staged}");
+        }
+        catch { /* 仅诊断 */ }
+
+        logLine(isoPrefix.Count > 0
+            ? "生成镜像：用 xorriso（mkisofs 兼容模式，UTF-8 文件名）打包临时目录。"
+            : "生成镜像：用 mkisofs 打包临时目录；未找到 xorriso，Windows 上的中文文件名可能乱码"
+              + (OperatingSystem.IsMacOS() ? "（可 brew install xorriso 修复）。" : "。"));
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 ISO 生成工具。");
         using var killReg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { /* ignore */ } });
         var outTask = p.StandardOutput.ReadToEndAsync(ct);
         string err = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
@@ -320,6 +373,109 @@ internal static class MacGrowisofsDriver
         logLine(size >= 1024L * 1024
             ? $"镜像已生成：{size / 1024.0 / 1024.0:0.0} MB。"
             : $"镜像已生成：{size / 1024.0:0.0} KB。");
+
+        ValidateIsoFileNames(isoPath, staging, sessionStartLba, logLine);
+    }
+
+    /// <summary>
+    /// 生成后自检：从刚写出的 ISO 读 Joliet 目录，和暂存目录逐字比对。
+    /// 2026-12-13 真机出现过 xorriso 元数据正确、Joliet 名却是「UTF-8 字节当 UCS-2」的情况；
+    /// 这种盘烧出来 Windows/资源管理器会显示乱码或下划线，必须在写盘前拦住。
+    /// </summary>
+    private static void ValidateIsoFileNames(string isoPath, string staging, int sessionStartLba, Action<string> logLine)
+    {
+        const int sector = 2048;
+        const int maxEntries = 400;
+        int baseLba = sessionStartLba > 0 ? sessionStartLba : 0;
+        using var stream = new FileStream(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        byte[] ReadAt(long offset, int count)
+        {
+            if (offset < 0 || offset >= stream.Length) return Array.Empty<byte>();
+            int len = (int)Math.Min(count, stream.Length - offset);
+            var buf = new byte[len];
+            stream.Seek(offset, SeekOrigin.Begin);
+            stream.ReadExactly(buf, 0, len);
+            return buf;
+        }
+
+        long OffsetOf(int lba) => (long)(baseLba > 0 && lba >= baseLba ? lba - baseLba : lba) * sector;
+
+        byte[]? svd = null;
+        for (int sec = 16; sec < 32; sec++)
+        {
+            byte[] vd = ReadAt((long)sec * sector, sector);
+            if (vd.Length < sector) break;
+            if (vd[0] == 0xFF) break;
+            if (vd[0] == 2 && vd[1] == 'C' && vd[2] == 'D' && vd[3] == '0' && vd[4] == '0' && vd[5] == '1'
+                && vd[88] == '%' && vd[89] == '/' && (vd[90] == '@' || vd[90] == 'C' || vd[90] == 'E'))
+            {
+                svd = vd;
+                break;
+            }
+        }
+        if (svd is null)
+            throw new InvalidOperationException("生成的镜像里没有 Joliet 目录，已中止写入（未烧盘）。请把日志发回。");
+
+        int rootLba = svd[156 + 2] | (svd[156 + 3] << 8) | (svd[156 + 4] << 16) | (svd[156 + 5] << 24);
+        int rootSize = svd[156 + 10] | (svd[156 + 11] << 8) | (svd[156 + 12] << 16) | (svd[156 + 13] << 24);
+
+        var actual = new List<string>();
+        var queue = new Queue<(int Lba, int Size, string Rel, int Depth)>();
+        queue.Enqueue((rootLba, Math.Max(rootSize, sector), string.Empty, 0));
+        while (queue.Count > 0 && actual.Count < maxEntries)
+        {
+            var (lba, size, rel, depth) = queue.Dequeue();
+            int sectorCount = Math.Clamp((size + sector - 1) / sector, 1, 512);
+            byte[] data = ReadAt(OffsetOf(lba), sectorCount * sector);
+            if (data.Length == 0) continue;
+            for (int pos = 0; pos < data.Length && actual.Count < maxEntries;)
+            {
+                int len = data[pos];
+                if (len == 0)
+                {
+                    pos = ((pos / sector) + 1) * sector;
+                    continue;
+                }
+                if (pos + len > data.Length || len < 34) break;
+                bool isDir = (data[pos + 25] & 0x02) != 0;
+                int nameLen = data[pos + 32];
+                int childLba = data[pos + 2] | (data[pos + 3] << 8) | (data[pos + 4] << 16) | (data[pos + 5] << 24);
+                int childSize = data[pos + 10] | (data[pos + 11] << 8) | (data[pos + 12] << 16) | (data[pos + 13] << 24);
+                if (nameLen > 1 || (nameLen == 1 && data[pos + 33] > 1))
+                {
+                    string name = Encoding.BigEndianUnicode.GetString(data, pos + 33, nameLen).TrimEnd('\0');
+                    string childRel = rel.Length == 0 ? name : rel + "/" + name;
+                    actual.Add(childRel);
+                    if (isDir && depth < 3) queue.Enqueue((childLba, Math.Max(childSize, sector), childRel, depth + 1));
+                }
+                pos += len;
+            }
+        }
+
+        var expected = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (string entry in Directory.EnumerateFileSystemEntries(staging, "*", SearchOption.AllDirectories))
+                expected.Add(Path.GetRelativePath(staging, entry).Replace('\\', '/'));
+        }
+        catch { /* 只做尽力校验 */ }
+
+        var actualSet = new HashSet<string>(actual, StringComparer.Ordinal);
+        var missing = expected.Except(actualSet).Take(5).ToList();
+        var bad = actualSet.Where(n => n.Any(char.IsControl) || n.Contains('\uFFFD')).Take(5).ToList();
+        if (missing.Count > 0 || bad.Count > 0)
+        {
+            string detail = string.Join("；", new[]
+            {
+                missing.Count > 0 ? $"缺少 {string.Join("、", missing)}" : null,
+                bad.Count > 0 ? $"异常名 {string.Join("、", bad)}" : null,
+            }.Where(x => x is not null));
+            throw new InvalidOperationException(
+                $"生成的镜像 Joliet 文件名与暂存目录不一致（{detail}）。已中止写入，未烧盘；请把日志发回。");
+        }
+
+        logLine($"ISO 文件名校验通过：{string.Join("、", actual.Take(5))}{(actual.Count > 5 ? " 等" : string.Empty)}");
     }
 
     /// <summary>把现成镜像追加为新会话（growisofs -M dev=image，不合并旧会话）。</summary>
@@ -533,11 +689,14 @@ internal static class MacGrowisofsDriver
         bool keepsAppendable = true, bool readsOldSessions = false)
     {
         string growisofs = ResolveTool(GrowisofsTool);
-        string mkisofs = ResolveTool(MkisofsTool);
+        var (isoTool, isoPrefix) = ResolveIsoBuilder();
         string wrapperDir = Path.Combine(Path.GetTempPath(), "simpleburn-growisofs-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(wrapperDir);
         string wrapper = Path.Combine(wrapperDir, "mkisofs");
-        File.WriteAllText(wrapper, BuildMkisofsWrapperScript(mkisofs));
+        File.WriteAllText(wrapper, BuildMkisofsWrapperScript(isoTool, prefixArgs: isoPrefix));
+        if (isoPrefix.Count == 0)
+            logLine("未找到 xorriso：growisofs 回退到 mkisofs，Windows 上的中文文件名可能乱码"
+                    + (OperatingSystem.IsMacOS() ? "（可 brew install xorriso 修复）。" : "。"));
         // growisofs 会 exec 这个脚本：必须可执行（App 以普通用户启动时默认 0644 → Permission denied）。
         try
         {
@@ -561,6 +720,11 @@ internal static class MacGrowisofsDriver
             psi.ArgumentList.Add("-use-the-force-luke=notray");
             foreach (string a in args) psi.ArgumentList.Add(a);
             psi.Environment["MKISOFS"] = wrapper;
+            if (OperatingSystem.IsMacOS())
+            {
+                psi.Environment["LANG"] = "en_US.UTF-8";
+                psi.Environment["LC_ALL"] = "en_US.UTF-8";
+            }
 
             string appendState = keepsAppendable ? "光盘保持可追加" : "本次写入后不可再追加会话";
             logLine($"开始写入{what}（growisofs {rawDevice}，{appendState}）。");

@@ -11,10 +11,16 @@
 ## 项目速览
 
 - 三端（macOS/Linux/Windows）光盘刻录：.NET 10 + Avalonia 12.1.2；**当前版本 1.0.0**
-  （2026-12-13 起 mac/linux/windows 三端版本号统一为 1.0.0，此前为 2.6.x）
+  （2026-12-13 起三端版本号统一为 1.0.0，此前为 2.6.x；同日追加修复 mac 端中文 Joliet 名乱码，版本号不变）
 - 架构：共享 `IDiscService` + 平台服务类，无 `#if`，运行时判断；Windows 专属逻辑只在
   `SimpleBurn/Services/WindowsDiscService.cs`、`WindowsImapi.cs`、`SimpleBurn/Native/WindowsCdRom.cs`
 - 硬约束：改动共享代码必须保护 mac/linux 行为（只做增量分支）
+- 状态矩阵：[docs/功能状态.md](<docs/功能状态.md>)（一次性盘 / 可重写盘 × 已实现/未验证/未实现）；
+  验证步骤：[docs/验证清单.md](<docs/验证清单.md>)
+- mac 端 ISO 生成优先 `xorriso -as mkisofs -input-charset utf-8 -output-charset utf-8`，并给子进程
+  设 `LANG/LC_ALL=en_US.UTF-8`；生成后比对 Joliet 名与暂存目录，不一致中止不烧盘。
+  cdrtools 3.02a09 的 `mkisofs` 处理 UTF-8 文件名有缺陷（不带 charset 乱码，带 charset 截断）；
+  `brew install xorriso`
 
 ## 常用命令
 

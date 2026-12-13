@@ -820,9 +820,18 @@ public sealed class WindowsDiscService : UdfWriterBase, IDiscService
 
     private static string? ResolveRecorderId(string letter)
     {
-        foreach (var recorder in TryEnumerateRecorders())
+        var recorders = TryEnumerateRecorders();
+        foreach (var recorder in recorders)
             if (recorder.VolumePaths.Any(v => string.Equals(v, letter, StringComparison.OrdinalIgnoreCase)))
                 return recorder.UniqueId;
+
+        // 空白/未挂载盘没有卷盘符；单刻录机场景直接用它，避免「找不到刻录设备」。
+        // 多刻录机且都未挂载时无法可靠配对，仍返回 null 让上层提示重试。
+        if (recorders.Count == 1)
+        {
+            AppLogger.Info($"[Windows] {letter} 未挂载卷盘符，使用唯一刻录机 {recorders[0].Name}");
+            return recorders[0].UniqueId;
+        }
         return null;
     }
 

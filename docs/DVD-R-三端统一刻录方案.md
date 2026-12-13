@@ -133,6 +133,9 @@ MKISOFS=/path/to/wrapper growisofs -M /dev/rdisk4 -R -J -V SIMPLEBURN /staging
 
 ## 7. 里程碑
 
+> 当前状态已迁移到 [功能状态.md](<功能状态.md>)（按一次性盘/可重写盘拆分）。
+> 下面是 2.x 时期的规划记录，P1 多数已落地，未落地项以状态矩阵为准。
+
 - P0（已完成）：growisofs 引擎、体检卡、取消、Doctor、选择器修复、文档。
 - P1（候选）：ISO 直接烧录、会话历史面板、文件名/长度兼容性检查、速度选择与写后校验。
 - P2（候选）：SHA-256 清单、卷标模板、universal binary、自动更新。

@@ -12,15 +12,20 @@
 
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
-- 版本 **1.0.0**（csproj，2026-12-13 三端统一；此前 2.6.x）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
+- 版本 **1.0.0**（csproj，2026-12-13 三端统一；同日追加修复 mac 中文 Joliet 名乱码，版本号不变；再往前为 2.6.x）；
+  macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
   Windows 已真机验收 DVD-R 首刻 + 连续 3 会话追加（IMAPI 合并续写，追加几十秒完成、全部文件可见）、
   +RW 未格式化判据、FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复，**+RW 仍待换新盘真机复测**
-- 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
+- mac 端 ISO 生成优先 `xorriso -as mkisofs -input-charset utf-8`（cdrtools 3.02a09 的 mkisofs
+  带 charset 截断中文名、不带 charset 乱码）；`brew install xorriso`，诊断页会检查
+- 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **131/131**；打包
   `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（Windows 产物是单文件 exe `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.exe`；**每次改动后都重打包**）
-- **遗留事项**：① 换新 DVD+RW 复测整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
-  ② Linux 麒麟真机复测（代码自 2.6.10 未变）
-  ③ mac 上 +RW 擦除主力是 `cdrecord` 原地完成（不弹盘），`drutil` 只是失败回退（会弹盘）
-  ④ 2.6.27 修复 mac 端 mkisofs -input-charset utf-8 写坏中文 Joliet 名（Windows 资源管理器列不出目录），已在 mac 本机用参数矩阵复现根因，**待 2.6.27 真机回归**（mac 烧含中文名的追加盘 → 插回 Windows 看资源管理器）
+- **状态矩阵**：[docs/功能状态.md](<../功能状态.md>) 按「一次性盘（DVD-R/DVD+R/CD-R/BD-R）」
+  与「可重写盘（DVD-RW/DVD+RW/DVD-RAM/BD-RE）」分别列出已实现/未验证/未实现；
+  验证步骤见 [docs/验证清单.md](<../验证清单.md>)。
+- **遗留事项**：① Windows DVD+RW 新盘复测（最高优先；旧盘四条通道全被拒）② Linux 麒麟 1.0.0 真机
+  ③ mac +RW 新盘 / DVD-RAM / BD-RE ④ Windows 多刻录机空白盘配对、锁卷卸载、CreateIsoFile startLba
+  （低优先，详见状态矩阵）。mac 中文 Joliet 名已于 2026-12-13 21:24 真机验证通过。
 
 ## 四场战役（完整对话在 源转录/）
 
@@ -33,6 +38,7 @@
 | Windows 适配 | [session-cba9e012](<源转录/session-cba9e012-windows端适配.md>) | IMAPI2 COM+format.com+ISO9660/Joliet 多会话；关键根因：`IOCTL_CDROM_READ_TOC_EX.Format` 须 0x00(TOC)，0x01(SESSIONINFO)只回末两条="会话 2 个"假象；整盘设备=`\\.\CdRom{N}`；SCSI 直通逐轨枚举（VM 被封 50/1450）；设备枚举 15s 缓存 |
 | Windows +RW 格式化失败（2.6.24） | [2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md](<2026-12-06-windows-plusrw格式化失败排查与2.6.24修复.md>) | 未格式化 +RW 占位轨（`start=16580608 size=0 nwa_v=0`）被算成 1 会话 → 改 `IsUnformattedPlaceholder`；空白盘沿用旧卷容量显示「已用满」→ 改用力标称容量；FORMAT UNIT 由单档改三档（`blocks IMMED 0x26` → `0 IMMED 0x26` → `0 基础 0x00`）+ 失败复位；真机两次实测 sense `03/73/03`/`03/0C/00`（次序随机）判旧盘/驱动层故障，需换新盘复测 |
 | Windows DVD-R 追加（2.6.26） | [2026-12-13-windows-dvd-r多会话追加修复与2.6.26.md](<2026-12-13-windows-dvd-r多会话追加修复与2.6.26.md>) | 现象「追加成功但新文件看不见」；根因 SPTI 独立会话无跨会话文件系统指针、Windows 只挂首会话；`raw` 取证第 2 会话仅 `CD001` 无 `BEA01/NSR02`；修复：追加改走 IMAPI `MultisessionInterfaces`+`ImportFileSystem()` 合并续写（`if (plusRw || append)` 收窄为 `if (plusRw)`），真机三文件全可见、几十秒完成 |
+| mac 中文名乱码（1.0.0 同日修复） | [2026-12-13-mac中文文件名乱码修复.md](<2026-12-13-mac中文文件名乱码修复.md>) | 1.0.0 去 `-input-charset` 后 Windows 能看到文件但名字乱码（`服务器性能优化可执行流程.html` → `æå¡å™¨…`）；根因 mkisofs 3.02a09 默认按 ISO-8859-1 解释 UTF-8；修复：ISO 生成改用 `xorriso -as mkisofs -input-charset utf-8`，覆盖 `BuildIsoAsync` 与 growisofs 的 MKISOFS 包装脚本 |
 
 ## 源转录格式
 

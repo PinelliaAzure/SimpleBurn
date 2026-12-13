@@ -1,9 +1,13 @@
-# 迁移到 Windows 开发环境（三端版本统一为 1.0.0）
+# 迁移到 Windows 开发环境（三端版本统一为 1.0.x）
 
 项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
-当前状态：三端版本 **1.0.0**（2026-12-13 由 2.6.27 统一；历史修复记录里的 2.6.x 是当时的版本号）；
+当前状态：三端版本 **1.0.0**（2026-12-13 由 2.6.27 统一；同日追加修复 mac 中文 Joliet 名乱码，
+版本号不变；历史修复记录里的 2.6.x 是当时的版本号）；
 Windows 端 DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
-mac 端 mkisofs 参数修正中文 Joliet 名，待真机回归；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收
+mac 端 ISO 生成已改走 xorriso（mkisofs 3.02a09 的 UTF-8 缺陷已绕开）；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收
+
+> 按介质类型整理的已实现/未验证/未实现清单见 [docs/功能状态.md](<功能状态.md>)。
+> 本文保留 Windows 迁移与真机排障记录。
 
 ## 一、先决条件
 
@@ -33,7 +37,7 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
 
 ## 四、迁移产物
 
-- 本目录已清理：`dist/` 只保留 1.0.0 的单文件 exe（历史 2.6.x 的 zip 与解包目录已全部删除），
+- 本目录已清理：`dist/` 只保留当前版本的单文件 exe（历史 2.6.x 与旧 1.0.0 产物已全部删除），
   `bin/`、`obj/`、`.tmp/` 已删（Windows 上首次构建会重新生成）。
 - 仓库没有配置远端。推荐用 **git bundle** 迁移：
   `dist/SimpleBurn-all.bundle`（`git bundle create ... --all`）。
@@ -88,10 +92,10 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
     mac 侧仍受系统限制，Finder 只挂第一会话，需用软件「会话浏览/导出」查看全部内容。
 - 历史 zip（2.6.17 等）已删除，回退请看 git 历史；源码树即 **1.0.0** 状态。
 
-## 七、Windows 单文件 exe 打包（1.0.0 起）
+## 七、Windows 单文件 exe 打包（1.0.x 起）
 
 - 命令：`scripts\package-windows.ps1 -Rid win-x64|win-arm64`，产物 `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.exe`
-  （实测 62.6 MB / 60.3 MB）。
+  （1.0.0 实测 62.6 MB / 60.3 MB）。
 - 关键发布参数：`PublishSingleFile=true` + `IncludeNativeLibrariesForSelfExtract=true` +
   `EnableCompressionInSingleFile=true` + `DebugType=none`；Avalonia/Skia 的原生 dll 会被塞进 exe，
   首次启动解压到 `%TEMP%\.net\SimpleBurn\...`，冷启动比 zip 版慢 1–2 秒属正常。
@@ -115,34 +119,76 @@ mac 上出包：
 ```bash
 dotnet build -p:UsedAvaloniaProducts=                 # 仅沙箱需要该参数，普通终端可省
 dotnet test -p:UsedAvaloniaProducts=                  # 基线 130/130
-./scripts/package-dmg.sh --rid osx-arm64              # 产物 dist/YinKe-1.0.0-osx-arm64.dmg
-./scripts/package-dmg.sh --rid osx-x64
+./scripts/package-dmg.sh --rid osx-arm64 --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.0-osx-arm64.dmg
+./scripts/package-dmg.sh --rid osx-x64   --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.0-osx-x64.dmg
 ```
 
 - 版本号自动读 `SimpleBurn/SimpleBurn.csproj` 的 `<Version>`（当前 1.0.0），三端保持一致。
 - 回归项：中文文件名追加盘（见上一节），插回 Windows 用资源管理器验证目录可枚举。
 
-## 附：跨端追加后 Windows 资源管理器列不出目录（2026-12-13，2.6.27 已修）
+## 附：mac 端中文 Joliet 名（2026-12-13，1.0.0 已修复）
 
-- 现象：Windows 写 3 会话 → macOS `growisofs -M` 追加 2 次（第 4 会话 SimpleBurn-2.6.26-win-x64.zip，
-  第 5 会话 空转服务清理清单.h）→ 插回 Windows：`E:` 挂成 CDFS、卷标 SIMPLEBURN、Size=382976
-  （= 第 5 会话卷大小、只含 1 个文件），但 `dir E:\` 与资源管理器报「文件或目录损坏且无法读取」/「File Not Found」，
-  一个条目都列不出来。
-- 数据本身完好：本软件「会话浏览」读到 5 个会话、逐会话文件齐全（第 5 会话 = 空转服务清理清单.h，10789 B），
-  导出成功，用户界面可见。
-- 取证：第 5 会话 Joliet 根目录（LBA 152349）的文件记录 `nl=26`，实际只写了 20 字节 UCS-2
-  （10 个字符「空转服务清理清单.h」）+ 6 字节 0 填充，且无 `;1` 版本后缀；对比第 4 会话（同为 mac 写入的合并会话）中文名
-  记录长度与 UCS-2 字符数一致并带 `;1`。ISO9660 层名字被压成 `________.HTM;1`。
-- 根因（mac 本机已复现）：mac 端 mkisofs 3.02a09 在 `-R -J -input-charset utf-8` 下，把 UTF-8 字节数当成
-  Joliet 名字长度，中文名被写成「内容截断 + 尾随 NUL」（`空转服务清理清单.h` → `空转服务清理清\0\0\0`，
-  `中文名字` → `中文名\0`），Windows CDFS 解析该目录项失败，整个目录枚举失败。
-  参数矩阵实测：`-R -J`（不带 charset）与 `-R -J -iso-level 4` 均正常，带 `-input-charset utf-8` 必坏。
-- 修复（2.6.27）：`SimpleBurn/Services/MacGrowisofsDriver.cs` 三处生成参数
-  （`BuildFirstSessionArguments` / `BuildAppendSessionArguments` / `BuildIsoArguments`）去掉
-  `-input-charset utf-8`；`SimpleBurn.Tests/CommandArgumentTests.cs` 断言改为 `DoesNotContain("-input-charset")`。
-- 探针：`scripts/mac-joliet-probe.py`（不烧盘，生成 ISO 后解析 Joliet 目录项，`nl` 与 UCS-2 长度不符即 BUG）。
-- 真机回归待做：mac 上用 2.6.27 追加一张含中文文件名的盘，插回 Windows 看资源管理器能否列出目录。
+**现象 A（2.6.27 之前）：Windows 资源管理器列不出目录**
+
+- Windows 写 3 会话 → macOS `growisofs -M` 追加 2 次（第 5 会话 空转服务清理清单.h）→ 插回 Windows：
+  `E:` 挂成 CDFS、卷标 SIMPLEBURN、Size=382976，但 `dir E:\` 与资源管理器报
+  「文件或目录损坏且无法读取」，一个条目都列不出来。
+- 数据本身完好：本软件「会话浏览」读到 5 个会话、逐会话文件齐全，导出成功。
+- 取证：第 5 会话 Joliet 根目录文件记录 `nl=26`，实际只写了 20 字节 UCS-2 + 6 字节 0 填充；
+  ISO9660 层名字被压成 `________.HTM;1`。
+- 根因：mkisofs 3.02a09 在 `-R -J -input-charset utf-8` 下把 UTF-8 字节数当成 Joliet 名字长度，
+  中文名写成「内容截断 + 尾随 NUL」，Windows CDFS 解析失败。
+- 临时修复（2.6.27）：去掉 `-input-charset utf-8`。目录能枚举了，但进入现象 B。
+
+**现象 B（1.0.0）：能看到文件，中文名乱码**
+
+- 真机：mac 用 1.0.0 追加含中文名的盘，Windows 资源管理器能列出文件，但
+  `服务器性能优化可执行流程.html` 显示为 `æå¡å™¨æ§è½ä¼˜åŒ–å¯æ§è¡Œæµç¨‹.html`。
+- 根因：去掉 charset 后 mkisofs 默认按 ISO-8859-1 解释输入，把 UTF-8 字节逐个当成 Latin-1
+  字符写进 Joliet（每个字节一个 UCS-2 码元），文件名长度合法，但内容全是乱码。
+- 也就是说 cdrtools 3.02a09 的 mkisofs 两条路都不可用：带 charset 截断，不带 charset 乱码。
+
+**最终修复（1.0.0）：ISO 生成改走 xorriso**
+
+- `SimpleBurn/Services/MacGrowisofsDriver.cs` 新增 `ResolveIsoBuilder()`：
+  优先 `xorriso -as mkisofs -input-charset utf-8`，只有 xorriso 缺失时才回退 mkisofs。
+- `BuildIsoAsync` 直接调用该生成器；growisofs 的 `MKISOFS` 包装脚本也带同样前缀，
+  覆盖「合并模式回退」路径。
+- 本机参数矩阵（`scripts/mac-joliet-probe.py`）：xorriso 对
+  `空转服务清理清单.h`、`报名照片.jpg`、`中文名字`、`服务器性能优化可执行流程.html`
+  全部 `nl` 与 UCS-2 长度一致、名字逐字符匹配；旧 mkisofs 路径复现截图中的乱码。
+- 端到端验证：临时测试直接调用 `BuildIsoAsync` 生成 ISO，解析 Joliet 根目录，
+  名字与源文件名一致、长度字段正确。
+- 依赖：mac 端需 `brew install xorriso`；诊断页会显示「UTF-8 文件名（Joliet）」是否就绪。
 - 影响：Windows 端本软件不受影响（走 SPTI 直读会话，不经 CDFS）；受影响的是资源管理器浏览。
+
+**现象 C（1.0.0 + xorriso 后，2026-12-13 真机）：Windows 与软件自身都显示下划线**
+
+- mac 用 1.0.0 追加 `博客设计稿-温柔手账.html`，Windows 资源管理器显示 `_____-____.html`
+  （5 个下划线 + `-` + 4 个下划线 + `.html`）；软件自己的「会话浏览」和「导出本会话」也得到同样的下划线名。
+- 直接读取盘上会话 7（LBA 165024）的 Joliet 目录：`nl=66`，内容是 33 个 UCS-2 码元，
+  逐个对应原文件名的 UTF-8 字节（`E5 8D 9A …`），即“UTF-8 字节当 UCS-2”的乱码。
+  这不是 Windows 代码页转换，盘上名字本身就不对。
+- PVD/SVD 的 preparer 是 `XORRISO-1.5.8`，说明镜像由 xorriso 生成；但这次实际调用中
+  `-input-charset utf-8` 没有生效（同一代码路径在本机单独复现时是正确的）。
+- 1.0.0 追加生成后自检：`BuildIsoAsync` 写出 ISO 后立刻解析 Joliet，与暂存目录逐字比对；
+  不一致就中止、不烧盘，并在日志打印完整 xorriso 命令、暂存文件名、缺失/异常名。
+- 下次真机追加先看日志里的 `ISO 生成命令`、`暂存文件`、`ISO 文件名校验`：
+  若校验失败，日志会指出是参数、暂存名还是 xorriso 行为；校验通过后再烧盘。
+
+**验证通过（2026-12-13 21:24 真机）**
+
+- 新包日志：
+  ```
+  ISO 生成命令：/opt/homebrew/bin/xorriso -as mkisofs -input-charset utf-8 -output-charset utf-8
+                -R -J -V SIMPLEBURN -C 0,171376 -o …/session.iso …/stage
+  暂存文件：SHA256SUMS.txt、博客风格选择墙.html
+  ISO 文件名校验通过：SHA256SUMS.txt、博客风格选择墙.html
+  写入完成：1 项，12.5 KB
+  ```
+- Windows 资源管理器和软件「会话浏览」都显示正确中文名。
+- 结论：强制 UTF-8 环境 + `-output-charset utf-8` 后，xorriso 实际生成了正确的 Joliet 名；
+  生成后校验作为保险，防止再烧出坏盘。版本号仍为 1.0.0。
 
 ## 六、与 mac 的差异（不要带过去）
 

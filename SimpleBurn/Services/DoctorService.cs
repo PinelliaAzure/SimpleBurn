@@ -17,7 +17,7 @@ namespace SimpleBurn.Services;
 /// </summary>
 public static class DoctorService
 {
-    private static readonly string[] MacTools = { "growisofs", "mkisofs", "dvd+rw-mediainfo" };
+    private static readonly string[] MacTools = { "growisofs", "mkisofs", "xorriso", "dvd+rw-mediainfo" };
 
     public static string Run()
     {
@@ -55,6 +55,7 @@ public static class DoctorService
             if (version.Length > 0) sb.AppendLine($"  版本：{version}");
         }
         sb.AppendLine($"growisofs 就绪：{(MacGrowisofsDriver.IsAvailable() ? "是" : "否——请 brew install dvd+rw-tools cdrtools")}");
+        sb.AppendLine($"UTF-8 文件名（Joliet）：{(MacGrowisofsDriver.IsXorrisoAvailable() ? "xorriso 可用（中文名正常）" : "xorriso 未找到——中文文件名在 Windows 上会乱码，请 brew install xorriso")}");
         sb.AppendLine();
 
         sb.AppendLine("== drutil 驱动器列表 ==");

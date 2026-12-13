@@ -1,96 +1,153 @@
-# 简单刻录
+# 简单刻录 · SimpleBurn
 
-一个只做一件事的极简工具：**把文件写进一张能在 Windows 11 / macOS / 银河麒麟 V10 之间来回接力的 UDF 2.01 光盘**。
+把可擦写光盘当 U 盘用：三端（macOS / Windows 11 / 银河麒麟 V10）都能追加、重写和读取的极简光盘刻录工具。
 
-把 DVD-RW 当 U 盘用——第一次放进去自动格式化，之后每次都是追加，从不封盘。没有模式下拉框、没有向导、没有高级设置，软件自动判断该格式化还是该追加。
+**首个正式版本 1.0.0（2026-12-13）**
+
+[下载 Release](https://github.com/PinelliaAzure/SimpleBurn/releases/tag/v1.0.0) ·
+[功能状态](docs/功能状态.md) ·
+[验证清单](docs/验证清单.md) ·
+[MIT License](LICENSE)
 
 ## 核心承诺
 
 > 在任意一端把空白光盘格式化后，另外两端都能正常追加刻录、读取。
 
-这要求三端产出完全同一种结构：
+三端产出同一种结构：
 
-| 要素 | 取值 | 为什么 |
+| 要素 | 取值 | 原因 |
 |---|---|---|
-| UDF 版本 | **2.01** | Windows / macOS / Linux(含麒麟内核) 的最大公约数；2.50 在 Mac 与麒麟上只能读 |
+| UDF 版本 | **2.01** | Windows / macOS / Linux（含麒麟内核）的最大公约数；2.50 在 Mac 与麒麟上只能读 |
 | 分区结构 | **整盘 UDF，无 MBR** | 有分区表 macOS 侧会变只读 |
 | 缺陷管理 | **VAT / sparing** | 文件级追加的前提 |
 | 包大小 | **32 KB（16 块）** | 与 Windows Live File System 对齐 |
+| 一次性盘 | **ISO9660 + Joliet 多会话** | DVD-R / DVD+R / CD-R / BD-R 可多次追加，三端可读 |
 
-## 三端命令（软件内部，用户不可见）
+## 下载
 
-| 平台 | 格式化 | 挂载写入 |
-|---|---|---|
-| macOS | `newfs_udf -r 2.01 -d -m fix-packet -p 16`（包写介质）<br>`newfs_udf -r 2.01 -d -m blk`（DVD+RW / DVD-RAM / BD-RE 等覆写介质） | `mount_udf -o rw [-p 16]` |
-| Linux（麒麟） | `dvd+rw-format`（DVD±RW 先转可覆写）→ `mkudffs --media-type … --udfrev 0x0201 --spartable --packetlen 16 --bootarea erase` | `mount -t udf -o rw` |
-| Windows 11 | `format /FS:UDF /R:2.01 /Y`（完整格式化，绝不加 `/Q`） | 盘符直写 |
+| 平台 | 文件 |
+|---|---|
+| macOS Apple Silicon | `SimpleBurn-1.0.0-osx-arm64.dmg` |
+| macOS Intel | `SimpleBurn-1.0.0-osx-x64.dmg` |
+| 麒麟 V10 / 飞腾 arm64 | `SimpleBurn-1.0.0-linux-arm64.tar.gz` |
+| 麒麟 V10 / 飞腾 arm64 | `simpleburn_1.0.0_arm64.deb` |
+| Windows x64 | `SimpleBurn-1.0.0-win-x64.exe` |
+| Windows arm64 | `SimpleBurn-1.0.0-win-arm64.exe` |
+| 校验 | `SHA256SUMS.txt` |
 
-macOS 按介质类型自动选参：DVD-RW / CD-RW 走 fix-packet 包写，覆写介质走 blk（`newfs_udf` 的 `-m` 只有这几种媒体模型，对 DVD+RW 这类直接覆写介质传包写参数反而无效）。
+三端均为自包含发布，目标机无需安装 .NET。macOS DMG 为 ad-hoc 签名，首次打开如被 Gatekeeper 拦截，右键 → 打开。
 
-麒麟 V10 内核的 `udf.ko` 最高可写版本正好是 2.01，与本工具完全匹配。
+## 支持介质
 
-## 界面
+### 一次性盘（DVD-R / DVD+R / CD-R / BD-R）
 
-单窗口毛玻璃设计（跟随系统深浅色），四区块：
+写入 ISO9660 + Joliet 多会话，每次追加只新增一个会话、不覆盖旧文件。
 
-1. **状态卡**：自动显示「空白光盘 / 可追加 / 需要格式化 / 不可反复写」四种状态
-2. **拖放区**：拖入文件或文件夹，或点击选择（普通权限的系统文件面板，能看到自己主目录里的文件）
-3. **文件列表**：总大小实时计算，容量不足时禁止写入
-4. **底部动作**：「写完后弹出光盘」勾选框 + 主按钮（文案随状态变化）
+- mac / Linux：`growisofs -Z` 首会话，追加时用 `-C 0,<新会话起点>` 重建镜像后 `-M`
+- Windows：IMAPI2 合并续写（`MultisessionInterfaces` + `ImportFileSystem()`）
+- 已验证：DVD-R 首写、多会话追加、Windows 盘拿到 mac 继续追加、Windows → mac → Windows 回读、中文文件名
+- 待验证：DVD+R、CD-R、BD-R
 
-插盘 / 换盘自动探测（约 4 秒刷新一次），无需手动刷新。
+### 可重写盘（DVD-RW / DVD+RW / DVD-RAM / BD-RE）
 
-写入前的安全策略：
+整盘 UDF 2.01 重写：读回旧文件（可选保留）→ 擦除 → 单会话写入 → 写后校验。
 
-- 空白盘：直接初始化并写入，不弹窗
-- 非 UDF 盘有数据：**弹窗确认**格式化会清空原文件
-- 同名文件：自动加短后缀，绝不覆盖
-- 写完：卸载让 VAT 落盘，可选立即弹出
+- mac：`newfs_udf`，DVD-RW/CD-RW 用 fix-packet，DVD+RW/DVD-RAM/BD-RE 用块写
+- Linux：`dvd+rw-format` + `mkudffs --udfrev 0x0201`
+- Windows：原生 BLANK/格式化 + 写入；`+RW` 未格式化盘仍待换新盘复测
+- mac 上 DVD-RAM / BD-RE 可能只读，优先在 Windows / 麒麟上写
 
-## 权限模型（重要）
+完整状态见 [docs/功能状态.md](docs/功能状态.md)，验证步骤见 [docs/验证清单.md](docs/验证清单.md)。
 
-GUI **始终以普通用户身份运行**，文件选择、拖拽与系统面板完全正常。
+## 功能
 
-只在点「写入」的那一刻弹**一次**系统授权框，把一个独立的写盘 worker 进程以 root 执行（格式化 → 挂载 → 拷贝 → 卸载 → 弹出整条链路），进度通过临时状态文件回传界面：
+- 单窗口界面，跟随系统深浅色；插盘/换盘自动探测
+- 拖放文件或文件夹，自动计算总大小，容量不足禁止写入
+- 空白盘直接初始化并写入；非 UDF 盘有数据时弹窗确认格式化
+- 同名文件自动加短后缀，绝不覆盖
+- 按会话浏览/导出：系统只挂第一会话时也能看到全部历史内容
+- 中文文件名：mac 端用 xorriso 生成 UTF-8 Joliet 名，并在写盘前自检
+- 写后校验、SHA-256 清单、速度选择、写完后弹出
+- 诊断页：工具路径/版本、驱动器状态、权限检查、冲突进程
+- 权限模型：GUI 普通用户运行，只在写入时提权一个 worker（macOS `osascript` / Linux `pkexec` / Windows manifest 自提权）
 
-- **macOS**：`osascript "do shell script … with administrator privileges"` 弹系统授权框
-- **Linux（麒麟）**：`pkexec` 弹 polkit 授权框
-- **Windows**：manifest 声明管理员权限，启动时由 UAC 提权（进程内直写）
+## 使用流程
 
-取消写入通过取消标记文件通知 worker，worker 自行终止并卸载挂载点。
+1. 插入光盘，应用自动识别「空白 / 可追加 / 需要格式化 / 可重写」
+2. 拖入文件或文件夹，确认容量和卷标
+3. 点主按钮写入；追加盘会保留旧会话，可擦写盘可整盘重写
+4. 写完可自动弹出；拿到另一端直接读取或继续追加
 
-## 使用流程（三端接力）
+## 平台依赖
 
-1. Mac 放入空白 DVD-RW → 拖入文件 →「初始化并写入」
-2. 拿到 Windows 11 → 资源管理器里直接拖文件进盘符 → **安全弹出**
-3. 拿到麒麟 → 运行本工具 →「追加文件」
-4. 回 Mac →「追加文件」→ 如此循环
+### macOS
 
-**铁律**：UDF 2.01、整盘无 MBR、每次正常卸载/弹出、不同时并发写。
+```bash
+brew install dvd+rw-tools cdrtools xorriso
+```
 
-## 平台与打包
+`xorriso` 用于生成正确的 UTF-8 Joliet 文件名；缺失时会回退 `mkisofs`，但中文名可能乱码，应用会在写盘前校验并中止。
 
-- macOS：`scripts/package-dmg.sh --rid osx-arm64` → `dist/macos/SimpleBurn-<版本>-osx-arm64.dmg`
-- Linux（麒麟）tar 包：`scripts/package-linux.sh linux-arm64` → `dist/linux/SimpleBurn-<版本>-linux-arm64.tar.gz`
-- Linux 安装包：`scripts/package-deb.sh`（复用上面的构建）→ `dist/linux/simpleburn_<版本>_arm64.deb`，装到 `/opt/simpleburn`
-- Windows zip 包：`scripts/package-windows.sh win-x64` → `dist/windows/SimpleBurn-<版本>-win-x64.zip`（自包含，无需安装 .NET）
+### 麒麟 V10 / Linux
 
-安装包按平台分目录：`dist/macos/`、`dist/linux/`、`dist/windows/`，校验清单是 `dist/SHA256SUMS.txt`（相对 `dist/` 的路径）。两条线共用 `SimpleBurn/SimpleBurn.csproj` 里的 `<Version>`，发布前先确认版本一致。
+安装 `.deb` 后命令为 `simpleburn`；tar 包解压后运行 `app/SimpleBurn`。包内尽量附带 `mkudffs`、`udfinfo`、`dvd+rw-format`。
 
-三端均为自包含发布，目标机无需安装 .NET。Linux 包的 `tools/` 目录会尽量带上 `mkudffs`、`udfinfo`（udftools）与 `dvd+rw-format`（dvd+rw-tools），内网机器缺包也能用。
+### Windows 11
 
-## 技术栈
+单文件 exe，双击运行；manifest 声明管理员权限，启动时由 UAC 提权。写入和读盘都依赖管理员权限。
 
-.NET 10 + Avalonia 12.1.2，原生调用各平台命令，无第三方刻录库。
+## 构建与测试
 
-## 已知约束
+macOS（沙箱环境需加 `-p:UsedAvaloniaProducts=`）：
 
-- 一次性介质（DVD-R / DVD+R）走 ISO9660 多会话：首会话 `growisofs -Z`，追加 `-C 0,<新会话起点>` 重建镜像后 `-M`；macOS / 麒麟 / Windows 都能读到全部会话
-- UDF 包写入只支持可擦写介质（DVD-RW / DVD+RW / DVD-RAM / BD-RE）；DVD-RW 需处于 Restricted Overwrite 模式，Linux 上自动调用 `dvd+rw-format` 切换
-- 麒麟端读盘在 growisofs 关会话后内核容量不刷新，写后校验与会话目录改用 xorriso（`-load sbsector` / `-find / -exec lsdl`）
-- macOS 的 `mount_udf` 官方只承诺块设备 / DVD-RW / DVD+RW 可写；DVD-RAM / BD-RE 在 Mac 上可能只读（Apple udf 驱动未列入写支持清单），这几类盘请优先在麒麟或 Windows 上写
-- 命令构造与状态判定由 86 个单测覆盖；mac → 麒麟追加 → mac 读回已在真机（华为鲲鹏麒麟 V10）验证
+```bash
+dotnet build -p:UsedAvaloniaProducts=
+dotnet test -p:UsedAvaloniaProducts=    # 131/131
+```
 
-## 版本
+Windows：
 
-- 1.1.0：收窄提权模型（GUI 普通用户 + 一次授权框 worker）；全新毛玻璃界面；插盘自动探测；macOS 按介质选择 newfs 参数；Linux 增加 DVD±RW 预格式化；修复 root 下文件面板看不到文件的问题
+```powershell
+dotnet build
+dotnet test                              # 131/131
+```
+
+## 打包
+
+```bash
+# macOS
+scripts/package-dmg.sh --rid osx-arm64 --output-dir dist/macos --no-attach
+scripts/package-dmg.sh --rid osx-x64   --output-dir dist/macos --no-attach
+
+# Linux arm64
+scripts/package-linux.sh linux-arm64
+scripts/package-deb.sh
+
+# Windows（macOS 交叉打包 / Windows 本机）
+scripts/package-windows.sh win-x64
+scripts/package-windows.sh win-arm64
+```
+
+产物在 `dist/`，校验清单是 `dist/SHA256SUMS.txt`。版本号唯一来源：`SimpleBurn/SimpleBurn.csproj` 的 `<Version>`。
+
+## 项目结构
+
+```
+SimpleBurn/          Avalonia 应用、平台服务、原生调用
+SimpleBurn.Tests/    xUnit 测试（131）
+scripts/             DMG / deb / Windows 打包，介质探针
+docs/                架构、功能状态、验证清单、AI 对话记录
+dist/                本地构建产物（gitignore）
+```
+
+## 文档
+
+- [功能状态：一次性盘 / 可重写盘](docs/功能状态.md)
+- [验证清单](docs/验证清单.md)
+- [DVD-R 三端统一刻录方案](docs/DVD-R-三端统一刻录方案.md)
+- [迁移到 Windows](docs/迁移到Windows.md)
+- [AI 对话记录（项目上下文）](docs/AI对话记录/README.md)
+
+## 许可证
+
+[MIT](LICENSE) © 2026 PinelliaAzure

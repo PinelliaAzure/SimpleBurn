@@ -19,8 +19,9 @@ public class CommandArgumentTests
         Assert.Contains("-R", args);
         Assert.Contains("-J", args);
         Assert.Equal("SIMPLEBURN", args[args.ToList().IndexOf("-V") + 1]);
-        // 不能带 -input-charset utf-8：mkisofs 3.02a09 会把中文 Joliet 名写成截断 + 尾随 NUL，
-        // 导致 Windows CDFS 列不出目录（2026-12-13 复现，去掉后 -R -J 正常）。
+        // growisofs 参数里不能直接放 -input-charset：回退到 cdrtools 3.02a09 的 mkisofs 时
+        // 会把中文 Joliet 名截断并补 NUL，Windows CDFS 整个目录枚举失败。
+        // 字符集由 MKISOFS 包装脚本按实际生成器补（优先 xorriso -as mkisofs）。
         Assert.DoesNotContain("-input-charset", args);
         // 关键不变量：绝不能带 -dvd-compat，否则光盘会被封盘。
         Assert.DoesNotContain("-dvd-compat", args);
@@ -80,6 +81,18 @@ public class CommandArgumentTests
         // 用完即删，避免残留上一会话镜像（曾累计 7GB）。
         Assert.Contains("[ -n \"$tmp\" ] && rm -f \"$tmp\"", script);
         Assert.DoesNotContain("exec ", script);
+    }
+
+    [Fact]
+    public void MacGrowisofs_WrapperUsesXorrisoMkisofsPrefix()
+    {
+        string script = MacGrowisofsDriver.BuildMkisofsWrapperScript(
+            "/opt/homebrew/bin/xorriso", "/dev/rdisk4",
+            new[] { "-as", "mkisofs", "-input-charset", "utf-8" });
+
+        // xorriso 必须进入 mkisofs 兼容模式并显式声明 UTF-8，否则中文名会被当成 Latin-1。
+        Assert.Contains("'/opt/homebrew/bin/xorriso' '-as' 'mkisofs' '-input-charset' 'utf-8' \"${args[@]}\"", script);
+        Assert.Contains("diskutil unmountDisk /dev/disk4", script);
     }
 
     [Fact]

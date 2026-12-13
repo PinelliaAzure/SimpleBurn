@@ -94,12 +94,12 @@ IMAPI 擦除失败：写入失败，因为驱动器返回无法恢复的错误�
 1. **换一张新 DVD+RW 复测**（最高优先）。成功标志：日志出现 `FORMAT UNIT 完成` 且随后 `[SPTI] 数据区映射`、`会话关闭`、`校验通过`。
 2. 若新盘仍报 `03/0C/00` 或 `03/73/03` → 判该 USB 桥接/驱动不支持格式化，需换刻录机（届时是硬件结论）。
 3. DVD-R 多会话：关会话很慢（该驱动器 ~6–15 分钟），2.6.21/2.6.22 已放宽到 30 分钟；旧盘残局不建议追加。
-4. 未修的低优先项（本轮记录、不做）：
-   - `ResolveRecorderId` 仅按 `recorder.VolumePaths` 匹配盘符，空白/未挂载盘可能返回 null 抛「找不到刻录设备」；
-   - 追加会话镜像（`WindowsImapi.CreateIsoFile`）无 startLba 偏移参数，extent 错位隐患；
-   - DVD-RW 缺 RESERVE TRACK 保护；
-   - 写入后未锁卷/卸载；
-   - 长路径（manifest 无 `longPathAware`，.NET 10 默认按 OS 生效）。
+4. 低优先项现状（2026-12-13 复核）：
+   - `ResolveRecorderId`：已加「单刻录机且盘未挂载」回退；多刻录机且都未挂载时仍无法可靠配对；
+   - 追加会话镜像（`WindowsImapi.CreateIsoFile`）仍无 startLba 偏移参数；追加已改走 IMAPI 合并续写，风险降低；
+   - DVD-RW RESERVE TRACK：**已实现**（`WindowsCdRom.ReserveTrack` / `BuildReserveTrack`）；
+   - 写入后锁卷/卸载：仍未实现；
+   - 长路径：`app.manifest` 已加 `longPathAware`，待真机超长路径验证（系统还需启用 `LongPathsEnabled`）。
 5. `docs/AI对话记录/README.md` 项目现状段仍写 2.6.13 / 测试 110，本次已在该文件补一行 2.6.24 状态（见下）。
 
 ## 五、关键文件索引
