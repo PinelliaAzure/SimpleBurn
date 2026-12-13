@@ -13,8 +13,8 @@
 - 三端光盘刻录工具：.NET 10 + Avalonia 12.1.2，无 `#if` 平台分支，运行时判断 + 平台服务类
   （共享 `IDiscService`/`UdfWriterBase`/`IsoSessionReader`/`MacGrowisofsDriver`；平台类 `MacOsDiscService`/`LinuxDiscService`/`WindowsDiscService`）
 - 版本 **2.6.26**（csproj）；macOS 与 Linux 已闭环（读取 / 追加 / 整盘重写 / 写后校验 / deb+dmg 打包）；
-  Windows 2.6.26 含 DVD-R 多会话追加改走 IMAPI 合并续写（真机验收通过）、+RW 未格式化判据、
-  FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复，**+RW 仍待换新盘真机复测**
+  Windows 2.6.26 已真机验收 DVD-R 首刻 + 连续 3 会话追加（IMAPI 合并续写，追加几十秒完成、全部文件可见）、
+  +RW 未格式化判据、FORMAT UNIT 三档重试、IMAPI2 类型库接口差异修复，**+RW 仍待换新盘真机复测**
 - 构建：`dotnet build -p:UsedAvaloniaProducts=`（macOS 沙箱必须；Windows 直接 `dotnet build`）；测试 **130/130**；打包
   `scripts/package-linux.sh`、`scripts/package-deb.sh`、`scripts/package-dmg.sh`、`scripts/package-windows.ps1 -Rid win-x64|win-arm64`（产物 `dist/windows/SimpleBurn-2.6.26-win-{x64,arm64}.zip`；**每次改动后都重打包**）
 - **遗留事项**：① 换新 DVD+RW 复测整盘重写（旧盘四条通道全被拒：SPTI FORMAT UNIT 03/73/03·03/0C/00、IMAPI 擦除无法恢复错误、IMAPI 写入 0xC0AA020F，属介质/驱动层）
