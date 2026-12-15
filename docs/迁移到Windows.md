@@ -1,7 +1,7 @@
 # 迁移到 Windows 开发环境（三端版本统一为 1.0.x）
 
 项目：简单刻录 / SimpleBurn（.NET 10 + Avalonia 12.1.2，三端共享代码）
-当前状态：三端版本 **1.0.0**（2026-12-13 由 2.6.27 统一；同日追加修复 mac 中文 Joliet 名乱码，
+当前状态：三端版本 **1.0.1**（2026-12-13 由 2.6.27 统一；同日追加修复 mac 中文 Joliet 名乱码，
 版本号不变；历史修复记录里的 2.6.x 是当时的版本号）；
 Windows 端 DVD-R 多会话追加已改为 IMAPI 合并续写并真机验收通过；
 mac 端 ISO 生成已改走 xorriso（mkisofs 3.02a09 的 UTF-8 缺陷已绕开）；DVD+RW 复用 2.6.24 的三档格式化重试，仍待换新盘验收
@@ -90,16 +90,16 @@ mac/linux 的 `package-dmg.sh` / `package-deb.sh` 在 Windows 上不需要。
   - **跨端验证（2026-12-13）**：Windows 端写了 3 个会话的 DVD-R 拿到 macOS，用同版本 `growisofs -M`
     继续追加成功 —— 说明 IMAPI 合并会话盘可以被 growisofs 继续追加（此前最大的风险项已排除）；
     mac 侧仍受系统限制，Finder 只挂第一会话，需用软件「会话浏览/导出」查看全部内容。
-- 历史 zip（2.6.17 等）已删除，回退请看 git 历史；源码树即 **1.0.0** 状态。
+- 历史 zip（2.6.17 等）已删除，回退请看 git 历史；源码树即 **1.0.1** 状态。
 
 ## 七、Windows 单文件 exe 打包（1.0.x 起）
 
-- 命令：`scripts\package-windows.ps1 -Rid win-x64|win-arm64`，产物 `dist/windows/SimpleBurn-1.0.0-win-{x64,arm64}.exe`
+- 命令：`scripts\package-windows.ps1 -Rid win-x64|win-arm64`，产物 `dist/windows/SimpleBurn-1.0.1-win-{x64,arm64}.exe`
   （1.0.0 实测 62.6 MB / 60.3 MB）。
 - 关键发布参数：`PublishSingleFile=true` + `IncludeNativeLibrariesForSelfExtract=true` +
   `EnableCompressionInSingleFile=true` + `DebugType=none`；Avalonia/Skia 的原生 dll 会被塞进 exe，
   首次启动解压到 `%TEMP%\.net\SimpleBurn\...`，冷启动比 zip 版慢 1–2 秒属正常。
-- 冒烟测试：`Start-Process dist\windows\SimpleBurn-1.0.0-win-x64.exe -PassThru`，10 秒后进程仍存活即通过。
+- 冒烟测试：`Start-Process dist\windows\SimpleBurn-1.0.1-win-x64.exe -PassThru`，10 秒后进程仍存活即通过。
   注意 exe 清单是 `requireAdministrator`，应用会自提权，**普通权限的 `Stop-Process` 会被拒绝**（Access denied），
   需要手动关窗口。
 - 踩坑（2026-12-13）：脚本用 `write` 工具写成 UTF-8 **无 BOM**，Windows PowerShell 5.1 按 ANSI 解析中文注释，
@@ -119,11 +119,11 @@ mac 上出包：
 ```bash
 dotnet build -p:UsedAvaloniaProducts=                 # 仅沙箱需要该参数，普通终端可省
 dotnet test -p:UsedAvaloniaProducts=                  # 基线 130/130
-./scripts/package-dmg.sh --rid osx-arm64 --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.0-osx-arm64.dmg
-./scripts/package-dmg.sh --rid osx-x64   --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.0-osx-x64.dmg
+./scripts/package-dmg.sh --rid osx-arm64 --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.1-osx-arm64.dmg
+./scripts/package-dmg.sh --rid osx-x64   --output-dir dist/macos --no-attach   # → dist/macos/SimpleBurn-1.0.1-osx-x64.dmg
 ```
 
-- 版本号自动读 `SimpleBurn/SimpleBurn.csproj` 的 `<Version>`（当前 1.0.0），三端保持一致。
+- 版本号自动读 `SimpleBurn/SimpleBurn.csproj` 的 `<Version>`（当前 1.0.1），三端保持一致。
 - 回归项：中文文件名追加盘（见上一节），插回 Windows 用资源管理器验证目录可枚举。
 
 ## 附：mac 端中文 Joliet 名（2026-12-13，1.0.0 已修复）

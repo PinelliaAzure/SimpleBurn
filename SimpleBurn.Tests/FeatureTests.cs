@@ -410,4 +410,12 @@ public class FeatureTests
             try { File.Delete(imagePath); } catch { /* ignore */ }
         }
     }
+
+    [Fact]
+    public void DiskEntry_BadgeFor_FolderShowsDirectory()
+    {
+        Assert.Equal("目录", DiskEntry.BadgeFor("gate0-cd", isDirectory: true));
+        Assert.Equal("文件", DiskEntry.BadgeFor("gate0-cd", isDirectory: false));
+        Assert.Equal("ISO", DiskEntry.BadgeFor("gate0-cd.iso", isDirectory: false));
+    }
 }

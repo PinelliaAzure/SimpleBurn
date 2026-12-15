@@ -2,9 +2,9 @@
 
 把可擦写光盘当 U 盘用：三端（macOS / Windows 11 / 银河麒麟 V10）都能追加、重写和读取的极简光盘刻录工具。
 
-**首个正式版本 1.0.0（2026-12-13）**
+**首个正式版本 1.0.0（2026-12-13）· 当前补丁 1.0.1（2026-12-15）**
 
-[下载 Release](https://github.com/PinelliaAzure/SimpleBurn/releases/tag/v1.0.0) ·
+[下载 Release](https://github.com/PinelliaAzure/SimpleBurn/releases/tag/v1.0.1) ·
 [功能状态](docs/功能状态.md) ·
 [验证清单](docs/验证清单.md) ·
 [MIT License](LICENSE)
@@ -27,14 +27,14 @@
 
 | 平台 | 文件 |
 |---|---|
-| macOS Apple Silicon | `SimpleBurn-1.0.0-osx-arm64.dmg` |
-| macOS Intel | `SimpleBurn-1.0.0-osx-x64.dmg` |
-| 麒麟 V10 / 飞腾 arm64 | `SimpleBurn-1.0.0-linux-arm64.tar.gz` |
-| 麒麟 V10 / 飞腾 arm64 | `simpleburn_1.0.0_arm64.deb` |
-| Windows x64（安装版，推荐） | `SimpleBurn-1.0.0-win-x64-setup.exe` |
-| Windows arm64（安装版，推荐） | `SimpleBurn-1.0.0-win-arm64-setup.exe` |
-| Windows x64（便携版） | `SimpleBurn-1.0.0-win-x64.exe` |
-| Windows arm64（便携版） | `SimpleBurn-1.0.0-win-arm64.exe` |
+| macOS Apple Silicon | `SimpleBurn-1.0.1-osx-arm64.dmg` |
+| macOS Intel | `SimpleBurn-1.0.1-osx-x64.dmg` |
+| 麒麟 V10 / 飞腾 arm64 | `SimpleBurn-1.0.1-linux-arm64.tar.gz` |
+| 麒麟 V10 / 飞腾 arm64 | `simpleburn_1.0.1_arm64.deb` |
+| Windows x64（安装版，推荐） | `SimpleBurn-1.0.1-win-x64-setup.exe` |
+| Windows arm64（安装版，推荐） | `SimpleBurn-1.0.1-win-arm64-setup.exe` |
+| Windows x64（便携版） | `SimpleBurn-1.0.1-win-x64.exe` |
+| Windows arm64（便携版） | `SimpleBurn-1.0.1-win-arm64.exe` |
 | 校验 | `SHA256SUMS.txt` |
 
 三端均为自包含发布，目标机无需安装 .NET。macOS DMG 为 ad-hoc 签名，首次打开如被 Gatekeeper 拦截，右键 → 打开。
@@ -108,14 +108,14 @@ macOS（沙箱环境需加 `-p:UsedAvaloniaProducts=`）：
 
 ```bash
 dotnet build -p:UsedAvaloniaProducts=
-dotnet test -p:UsedAvaloniaProducts=    # 131/131
+dotnet test -p:UsedAvaloniaProducts=    # 132/132
 ```
 
 Windows：
 
 ```powershell
 dotnet build
-dotnet test                              # 131/131
+dotnet test                              # 132/132
 ```
 
 ## 打包
@@ -145,7 +145,7 @@ scripts/package-windows-installer.sh win-arm64
 ```
 SimpleBurn/             Avalonia 应用、平台服务、原生调用
 SimpleBurn.Installer/   Windows setup.exe 安装器
-SimpleBurn.Tests/       xUnit 测试（131）
+SimpleBurn.Tests/       xUnit 测试（132）
 scripts/                DMG / deb / Windows 打包，介质探针
 docs/                架构、功能状态、验证清单、AI 对话记录
 dist/                本地构建产物（gitignore）

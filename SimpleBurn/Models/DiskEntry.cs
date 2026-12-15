@@ -41,8 +41,12 @@ public sealed class DiskEntry : INotifyPropertyChanged
     /// <summary>盘上文件用更浅的色号显示。</summary>
     public double TileOpacity => IsOnDisc ? 0.62 : 1.0;
 
-    public static string BadgeFor(string name)
+    public static string BadgeFor(string name) => BadgeFor(name, isDirectory: false);
+
+    /// <summary>文件夹固定显示「目录」，避免无扩展名文件夹被当成普通文件。</summary>
+    public static string BadgeFor(string name, bool isDirectory)
     {
+        if (isDirectory) return "目录";
         string ext = System.IO.Path.GetExtension(name).TrimStart('.').ToUpperInvariant();
         return ext.Length is > 0 and <= 4 ? ext : "文件";
     }

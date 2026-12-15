@@ -10,7 +10,7 @@ namespace SimpleBurn.Installer;
 internal static class Program
 {
     private const string AppName = "简单刻录";
-    private const string Version = "1.0.0";
+    private const string Version = "1.0.1";
     private const string ExeName = "SimpleBurn.exe";
     private const string UninstallKey = @"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\SimpleBurn";
     private const uint MbYesNo = 0x4;

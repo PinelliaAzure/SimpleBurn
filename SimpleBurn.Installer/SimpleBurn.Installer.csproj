@@ -8,7 +8,7 @@
     <RootNamespace>SimpleBurn.Installer</RootNamespace>
     <ApplicationManifest>installer.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/app-icon.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <!-- SHGetPathFromIDListW 用 StringBuilder 接收 MAX_PATH 缓冲区，属 Win32 常规用法。 -->

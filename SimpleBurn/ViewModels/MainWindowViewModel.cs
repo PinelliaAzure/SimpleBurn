@@ -500,7 +500,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             {
                 Kind = EntryKind.Pending,
                 Name = f.Name,
-                Badge = DiskEntry.BadgeFor(f.Name),
+                Badge = DiskEntry.BadgeFor(f.Name, f.IsDirectory),
                 RelPath = f.Path,
                 SizeBytes = f.SizeBytes,
             };
